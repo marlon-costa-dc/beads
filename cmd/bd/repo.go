@@ -246,11 +246,12 @@ var repoSyncCmd = &cobra.Command{
 	Short: "Manually trigger multi-repo sync",
 	Long: `Synchronize issues from all configured additional repositories.
 
-Reads issues.jsonl from each additional repository and imports them into
-the primary database with their original prefixes and source_repo set.
-Uses mtime caching to skip repos whose JSONL hasn't changed.
+Imports issues.jsonl from local repository paths into the primary database,
+using mtime caching to skip unchanged files. For remote URLs, refreshes the
+Dolt cache as needed and imports issues from the cached stores.
+Imports preserve the original prefixes and set source_repo.
 
-Also triggers Dolt push/pull if a remote is configured.`,
+Use 'bd dolt push' to push the primary database's changes to its remote.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -402,8 +403,8 @@ Also triggers Dolt push/pull if a remote is configured.`,
 			}
 		}
 
-		// Push is handled by periodic sync, not per-operation.
-		// Manual push available via: bd dolt push
+		// The global post-command hook applies the dolt.auto-push opt-in policy.
+		// Manual push is available via: bd dolt push
 
 		if totalImported > 0 {
 			commandDidWrite.Store(true)

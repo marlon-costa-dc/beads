@@ -3,7 +3,7 @@ title: Claude Code
 description: Wire beads into Claude Code with a SessionStart hook that primes context, using the CLI instead of MCP
 ---
 
-{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; CLI, MCP, and bundled-skill boundaries. */}
+{/* Documentation revision: 1.2; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; CLI, MCP, bundled-skill boundaries, and context comparison. */}
 
 How to use beads with Claude Code.
 
@@ -62,14 +62,14 @@ bd setup claude --check
 
 ## How It Works
 
-1. **Session starts** → `bd prime` injects ~1-2k tokens of context
+1. **Session starts** → `bd prime` injects workflow context and persistent memories
 2. **You work** → Use `bd` CLI commands directly
 3. **Session compacts** → SessionStart fires again and `bd prime` refreshes workflow context
 4. **Session ends** → `bd dolt push` syncs changes
 
 ### Why CLI + hooks instead of MCP?
 
-Context efficiency. MCP tool schemas can add 10-50k tokens to every request; `bd prime` adds ~1-2k tokens of workflow context - 10-50x less overhead, which means lower cost, lower latency, and better model attention. Prefer CLI + hooks in any environment with shell access; use the [MCP server](/integrations/mcp-server) where the agent lacks direct shell access, such as Claude Desktop. The machine running `beads-mcp` still needs the bd CLI installed.
+CLI + hooks reuses the agent's shell tools and refreshes workflow guidance with `bd prime`, without adding a separate Beads MCP tool catalog. Actual context use depends on the client, workflow template, memories, and tool results; it does not establish a fixed cost, latency, or model-quality advantage. Prefer CLI + hooks in environments with shell access; use the [MCP server](/integrations/mcp-server) where the agent lacks direct shell access, such as Claude Desktop. The machine running `beads-mcp` still needs the bd CLI installed.
 
 ### Why not Claude Skills?
 

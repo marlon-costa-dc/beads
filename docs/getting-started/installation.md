@@ -3,7 +3,7 @@ title: Installation
 description: Install the bd CLI, Claude Code plugin, and MCP server on macOS, Linux, Windows, and FreeBSD via Homebrew, npm, or go install
 ---
 
-{/* Documentation revision: 1.2; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; macOS installer environment and MCP host prerequisites. */}
+{/* Documentation revision: 1.3; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; installer environment, MCP host prerequisites, and context comparison. */}
 
 Complete installation guide for all platforms.
 
@@ -330,15 +330,17 @@ bd setup mux      # Mux - creates/updates AGENTS.md
 - `bd init` creates or updates `AGENTS.md` and installs project Claude/Codex integrations by default unless you use `--skip-agents` or `--stealth`
 - Editor hooks/rules inject `bd prime` automatically on session start
 - Codex 0.129.0+ uses native `/hooks`: SessionStart injects `bd prime`, compact hooks mark context stale, and the next prompt after compaction refreshes Beads context once
-- `bd prime` provides ~1-2k tokens of workflow context
+- `bd prime` provides workflow context and persistent memories
 - You use `bd` CLI commands directly
 - Git hooks (installed by `bd init`) refresh exports and legacy fallbacks; `bd dolt push/pull` syncs the database
 - `bd onboard` prints the small manual snippet for unsupported agents or custom instruction files
 
 **Why this is recommended:**
-- **Context efficient** - ~1-2k tokens vs 10-50k for MCP tool schemas
-- **Lower latency** - Direct CLI calls, no MCP protocol overhead
+- **Context control** - Inject workflow guidance with `bd prime` without registering a separate Beads MCP tool catalog
+- **Direct execution** - Invoke `bd` through the editor's existing shell integration
 - **Universal** - Works with any editor that has shell access
+
+Context size depends on the workflow template, memories, enabled tools, and client behavior. Compare actual requests in your setup before drawing conclusions about token cost or latency; there is no fixed CLI-to-MCP reduction ratio.
 
 **Verify installation:** every recipe supports a check flag, e.g. `bd setup claude --check` or `bd setup copilot --check`.
 

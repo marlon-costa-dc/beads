@@ -3,9 +3,11 @@ title: IDE Setup
 description: Configure bd setup recipes, hooks, and instruction files for Claude Code, Cursor, Gemini, Copilot, and other coding agents
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; context comparison and MCP host prerequisites. */}
+
 Configure your IDE or coding agent for optimal beads integration.
 
-Last reviewed: 2026-11-14
+Last reviewed: 2026-11-28
 
 Freshness source: `cmd/bd/setup*.go`, `cmd/bd/init.go`, and `internal/recipes/`.
 
@@ -101,7 +103,7 @@ If the [beads Claude Code plugin](/integrations/claude-code-plugin) is enabled, 
 
 **How it works:**
 1. SessionStart hook runs `bd prime --hook-json` automatically
-2. `bd prime` injects ~1-2k tokens of workflow context
+2. `bd prime` injects workflow context and persistent memories
 3. You use `bd` CLI commands directly
 4. Git hooks refresh exports and legacy fallbacks; Dolt remotes handle sync
 
@@ -287,7 +289,7 @@ All integrations use `bd prime` to inject context:
 bd prime
 ```
 
-This outputs a compact (~1-2k tokens) workflow reference including:
+This outputs a workflow reference including:
 - Available commands
 - Current project status
 - Workflow patterns
@@ -309,7 +311,7 @@ bd prime --memories-only
 
 ## MCP Server (Alternative)
 
-For MCP-only environments (Claude Desktop, no shell access):
+For clients where the agent has no direct shell access, such as Claude Desktop, run the MCP server on a host with the `bd` CLI installed:
 
 ```bash
 # Install MCP server
@@ -328,9 +330,9 @@ Add to Claude Desktop config:
 ```
 
 **Trade-offs:**
-- Works in MCP-only environments
-- Higher context overhead (10-50k tokens for tool schemas)
-- Additional latency from MCP protocol
+- Provides tool access to agents without direct shell access
+- Tool schemas and results contribute to context according to the client's discovery and loading behavior
+- Calls pass through the MCP server to `bd`; compare latency using your actual client and workload
 
 See [MCP Server](/integrations/mcp-server) for detailed configuration.
 

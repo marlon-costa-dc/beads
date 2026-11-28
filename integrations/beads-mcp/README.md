@@ -1,13 +1,17 @@
 # beads-mcp
 
+Revision 1.1 — 2026-11-28 — Marlon Costa <marlon.costa@datacosmos.com.br>. Context comparison, host prerequisites, configuration, and workspace routing.
+
 MCP server for [beads](https://github.com/gastownhall/beads) issue tracker and agentic memory system.
 Enables AI agents to manage tasks using bd CLI through Model Context Protocol.
 
-> **Note:** For environments with shell access (Claude Code, Cursor, Windsurf), the **CLI + hooks approach is recommended** over MCP. It uses ~1-2k tokens vs 10-50k for MCP schemas, resulting in lower compute cost and latency. See the [main README](../../README.md) for CLI setup.
+> **Note:** For environments with shell access (Claude Code, Cursor, Windsurf), the **CLI + hooks approach is recommended** over MCP. It reuses the agent's shell tools and injects workflow guidance with `bd prime`. Context use, cost, and latency depend on the client and workload; the historical estimates in [Context Engineering](CONTEXT_ENGINEERING.md) are not a benchmark or a fixed reduction ratio. See the [main README](../../README.md) for CLI setup.
 >
-> **Use this MCP server** for MCP-only environments like Claude Desktop where CLI access is unavailable.
+> **Use this MCP server** for environments like Claude Desktop where the agent lacks direct shell access. The MCP server host still needs the `bd` CLI because `beads-mcp` invokes it for operations.
 
 ## Installing
+
+Install the [bd CLI](../../docs/getting-started/installation.md) on the MCP server host first. Ensure it is discoverable there, or set `BEADS_PATH` to its executable.
 
 Install from PyPI:
 
@@ -60,16 +64,21 @@ Then use in Claude Desktop config:
 ```
 
 **Environment Variables** (all optional):
-- `BEADS_PATH` - Path to bd executable (default: `~/.local/bin/bd`)
-- `BEADS_DB` - Path to beads database file (default: auto-discover from cwd)
-- `BEADS_WORKING_DIR` - Working directory for bd commands (default: `$PWD` or current directory). Used for multi-repo setups - see below
-- `BEADS_ACTOR` - Actor name for audit trail (default: `$USER`)
-- `BEADS_NO_AUTO_FLUSH` - Disable automatic sync (default: `false`)
-- `BEADS_NO_AUTO_IMPORT` - Disable automatic import (default: `false`)
+- `BEADS_PATH` - Path to the `bd` executable. By default, search `PATH` first, then try `~/.local/bin/bd`.
+- `BEADS_DIR` - Existing `.beads` directory to use instead of normal workspace discovery.
+- `BEADS_DB` - Deprecated database-file selector; prefer `BEADS_DIR`. The Python client still accepts and forwards it for legacy configurations.
+- `BEADS_WORKING_DIR` - Default workspace for `bd` commands when no request or session workspace is selected; otherwise discovery starts from the MCP process's current directory.
+- `BEADS_ACTOR` - Actor override forwarded to `bd`; when unset, the CLI resolves the actor.
+- `BEADS_NO_AUTO_FLUSH` - Legacy option that adds `--no-auto-flush` to CLI calls (default: `false`).
+- `BEADS_NO_AUTO_IMPORT` - Legacy option that adds `--no-auto-import` to CLI calls (default: `false`).
+
+The current CLI does not register `--no-auto-flush` or `--no-auto-import`. Enabling either legacy option produces a CLI flag error, which the MCP client reports; it is not silently ignored or translated into a current configuration key. Keep them disabled with the current CLI. Their Python support remains for compatible older binaries.
+
+`BEADS_DIR` and `BEADS_DB` are process-wide database selectors. Passing a different `workspace_root` to an operation tool does not clear them. `context(action="set")` does update `BEADS_DB`: it sets a detected SQLite file or clears the value for Dolt, unknown, or missing databases. It leaves `BEADS_DIR` unchanged, and clients already cached retain the configuration captured when they were created. Leave these selectors unset for normal per-request discovery, or scope them to an MCP instance intentionally fixed to one database.
 
 ## Multi-Repository Setup
 
-**Recommended:** Use a single MCP server instance for all beads projects - it automatically routes to per-project Dolt servers.
+**Recommended:** Use a single MCP server instance for multiple beads projects and select the workspace for each request. The server invokes `bd` in that workspace; the CLI's configuration determines the storage backend and Dolt server, if one is needed.
 
 ### Single MCP Server (Recommended)
 
@@ -84,27 +93,26 @@ Then use in Claude Desktop config:
 }
 ```
 
-**How it works (LSP model):**
-1. MCP server detects the beads project in your current workspace
-2. Routes requests to the **per-project Dolt server** based on working directory
-3. Auto-starts the local Dolt server if not running
-4. **Each project gets its own isolated Dolt server** serving only its database
+**How it works:**
+1. The MCP wrapper selects an explicit request workspace, the session default, or `BEADS_WORKING_DIR`; otherwise the client searches from its current directory.
+2. A canonical workspace path selects a cached `BdCliClient` instance.
+3. Each operation starts a `bd` subprocess with that working directory and the configured environment.
+4. `bd` opens the workspace's configured store. Embedded, managed-server, and external-server configurations have different lifecycles; MCP itself does not start or own one Dolt server per project.
 
 **Architecture:**
-```
-MCP Server (one instance)
-    ↓
-Per-Project Dolt Servers (one per workspace)
-    ↓
-Dolt Databases (complete isolation)
-```
 
-**Why per-project Dolt servers?**
-- Complete database isolation between projects
-- No cross-project pollution or git worktree conflicts
-- Simpler mental model: one project = one database = one Dolt server
-- Follows LSP (Language Server Protocol) architecture
-- One MCP config works for unlimited projects
+| Layer | Responsibility |
+|-------|----------------|
+| MCP server | Request tools and workspace selection |
+| Cached CLI client per canonical workspace | Launch `bd` subprocesses in the selected directory |
+| `bd` and its configured store | Database access and any Dolt server lifecycle |
+
+**Why workspace-specific clients?**
+- Explicit workspace targets let one MCP configuration serve multiple projects.
+- Canonical paths deduplicate aliases to the same workspace.
+- Separate request contexts keep workspace selection local to each operation.
+
+Older descriptions used an LSP analogy and assumed one isolated Dolt server per project. That topology is not guaranteed by this subprocess client; process-wide selectors and the CLI's store configuration still determine the actual database. See the [Dolt architecture guide](../../docs/architecture/dolt.md).
 
 ### Alternative: Per-Project MCP Instances (Not Recommended)
 
@@ -137,35 +145,30 @@ The MCP server supports managing multiple beads projects in a single session usi
 
 ### Using `workspace_root` Parameter
 
-Every tool accepts an optional `workspace_root` parameter for explicit project targeting:
+Workspace operation tools accept an optional `workspace_root` parameter for explicit project targeting. For example, these are MCP tool names and argument objects; the two `ready` calls can be issued concurrently:
 
-```python
-# Query issues from different projects concurrently
-results = await asyncio.gather(
-    beads_ready_work(workspace_root="/Users/you/project-a"),
-    beads_ready_work(workspace_root="/Users/you/project-b"),
-)
-
-# Create issue in specific project
-await beads_create_issue(
-    title="Fix auth bug",
-    priority=1,
-    workspace_root="/Users/you/project-a"
-)
+```json
+[
+  {"name": "ready", "arguments": {"workspace_root": "/Users/you/project-a"}},
+  {"name": "ready", "arguments": {"workspace_root": "/Users/you/project-b"}},
+  {"name": "create", "arguments": {"title": "Fix auth bug", "priority": 1, "workspace_root": "/Users/you/project-a"}}
+]
 ```
+
+Pass workspace arguments through the MCP tools. The internal `beads_ready_work` and `beads_create_issue` helpers read the request context and do not accept `workspace_root` themselves.
 
 ### Architecture
 
-**Connection Pool**: The MCP server maintains a connection pool keyed by canonical workspace path:
-- Each workspace gets its own Dolt server connection
+**Client Cache**: The `_connection_pool` mapping holds `BdCliClient` wrappers keyed by canonical workspace path, not persistent Dolt connections:
+- Each wrapper launches a new `bd` subprocess for an operation
 - Paths are canonicalized (symlinks resolved, git toplevel detected)
-- Concurrent requests use `asyncio.Lock` to prevent race conditions
-- No LRU eviction (keeps all connections open for session)
+- `asyncio.Lock` serializes cache creation and replacement
+- No LRU eviction; cached wrappers remain for the session
 
 **ContextVar Routing**: Per-request workspace context is managed via Python's `ContextVar`:
 - Each tool call sets the workspace for its duration
-- Properly isolated for concurrent calls (no cross-contamination)
-- Falls back to `BEADS_WORKING_DIR` if `workspace_root` not provided
+- Each concurrent request has its own context binding
+- Falls back to the session default, then `BEADS_WORKING_DIR`, if `workspace_root` is not provided
 
 **Path Canonicalization**:
 - Symlinks are resolved to physical paths (prevents duplicate connections)
@@ -173,26 +176,27 @@ await beads_create_issue(
 - Git toplevel is used for non-initialized directories
 - Results are cached for performance
 
-### Backward Compatibility
+### Default Workspace and Legacy Tool Names
 
-The `set_context()` tool still works and sets a default workspace:
+The current MCP tool is `context`, which combines the former context-selection, inspection, and initialization tools. Set a session default with `action="set"`, then omit `workspace_root` on subsequent operations when that default is intended:
 
-```python
-# Old way (still supported)
-await set_context(workspace_root="/Users/you/project-a")
-await beads_ready_work()  # Uses project-a
-
-# New way (more flexible)
-await beads_ready_work(workspace_root="/Users/you/project-a")
+```json
+[
+  {"name": "context", "arguments": {"action": "set", "workspace_root": "/Users/you/project-a"}},
+  {"name": "ready", "arguments": {}},
+  {"name": "ready", "arguments": {"workspace_root": "/Users/you/project-b"}}
+]
 ```
+
+Historical instructions called `set_context(workspace_root=...)`. That name is not registered as a tool by the current server; use `context` instead. Explicit `workspace_root` remains preferable for concurrent work across projects because the session default is shared mutable state.
 
 ### Concurrency Gotchas
 
-⚠️ **IMPORTANT**: Tool implementations must NOT spawn background tasks using `asyncio.create_task()`.
+[`asyncio.create_task()`](https://docs.python.org/3.11/library/asyncio-task.html#asyncio.create_task) copies the current context when the task is created unless a `context` is supplied explicitly. It does propagate `ContextVar` bindings; later changes to the parent's binding do not update that task's snapshot.
 
-**Why?** ContextVar doesn't propagate to spawned tasks, which can cause cross-project data leakage.
+The copy is [shallow](https://docs.python.org/3/library/contextvars.html#contextvars.Context.copy): mutable values can still be shared, and module globals such as the session-default dictionary are not made task-local. The workspace binding here is a string, but switching shared defaults during concurrent work remains unsafe as a routing strategy.
 
-**Solution**: Keep all tool logic synchronous or use sequential `await` calls.
+Keep workspace operations within the request's awaited lifetime. If adding concurrent tasks, establish their workspace before creating them or pass `workspace_root` explicitly through the MCP wrapper, and await their completion or cancellation. Avoid untracked background work that can outlive the request and its intended workspace.
 
 ### Troubleshooting
 
@@ -200,18 +204,19 @@ await beads_ready_work(workspace_root="/Users/you/project-a")
 
 **Submodule handling**: Submodules with their own `.beads` directory are treated as separate projects.
 
-**Stale connections**: Currently no health checks. Phase 2 will add retry-on-failure if monitoring shows need.
+**Client health**: `tools.py` already has health-check and reconnect helpers. They call `ping()` only on clients that provide it; the current `BdCliClient` does not, so its cached wrapper is accepted without a database health probe. A failing `bd` subprocess returns `BdCommandError` with stderr and the exit code. These helpers do not provide automatic retry of failed issue operations or prove Dolt server health.
 
-**Version mismatches**: Dolt server version is auto-checked. Mismatched servers are automatically restarted.
+**Version mismatches**: `_check_version()` runs `bd version`, parses the CLI version, and rejects versions below its minimum. It does not check a running Dolt server's version or restart that server. Any Dolt server compatibility or lifecycle behavior belongs to the CLI.
 
 ## Features
 
 **Resource:**
 - `beads://quickstart` - Quickstart guide for using beads
 
-**Tools (all support `workspace_root` parameter):**
-- `init` - Initialize bd in current directory. It fails when git origin already has Dolt issue history and no Dolt remote is configured: `bd init` does not adopt that history without consent, so run `bd init --yes` (adopt it) or `bd init --no-adopt` (fresh database) in a shell instead
+**Workspace and discovery tools:**
+- `context` - Set or show the workspace, or initialize with `action="init"`. Initialization fails when git origin already has Dolt issue history and no Dolt remote is configured: `bd init` does not adopt that history without consent, so run `bd init --yes` (adopt it) or `bd init --no-adopt` (fresh database) in a shell instead
 - `create` - Create new issue (bug, feature, task, epic, chore, decision)
+- `claim` - Atomically claim an issue for work
 - `list` - List issues with filters (status, priority, type, assignee)
 - `ready` - Find tasks with no blockers ready to work on
 - `show` - Show detailed issue info including dependencies. Comments are count-only by default (`comment_count`, plus `comments_omitted: true` when the bodies are left out); pass `include_comments=True` or `fields=["comments"]` to get the bodies (bd 1.0.5 or later). `null` means unknown, not "no comments"
@@ -224,7 +229,8 @@ await beads_ready_work(workspace_root="/Users/you/project-a")
 - `blocked` - Get blocked issues
 - `stats` - Get project statistics
 - `reopen` - Reopen a closed issue with optional reason
-- `set_context` - Set default workspace for subsequent calls (backward compatibility)
+- `admin` - Administrative and diagnostic operations, including validation, repair, schema inspection, and migration inspection
+- `discover_tools` / `get_tool_info` - Discover the current tool names and their arguments
 
 ## Known Issues
 

@@ -6521,11 +6521,12 @@ bd repo sync
   long:
     | Synchronize issues from all configured additional repositories.
     |
-    | Reads issues.jsonl from each additional repository and imports them into
-    | the primary database with their original prefixes and source_repo set.
-    | Uses mtime caching to skip repos whose JSONL hasn't changed.
+    | Imports issues.jsonl from local repository paths into the primary database,
+    | using mtime caching to skip unchanged files. For remote URLs, refreshes the
+    | Dolt cache as needed and imports issues from the cached stores.
+    | Imports preserve the original prefixes and set source_repo.
     |
-    | Also triggers Dolt push/pull if a remote is configured.
+    | Use 'bd dolt push' to push the primary database's changes to its remote.
   flag --verbose type=bool default="false" usage="Show detailed sync progress"
 
 bd restore
