@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,8 +28,8 @@ import (
 // This test owns the wire-to-role seam and the concurrency claim the wire makes
 // on the role's behalf.
 
-// claimNext posts a claim and returns the status and decoded body.
-func (sp *serveProcess) claimNext(t *testing.T, query, body string) (int, map[string]any) {
+// claimNext posts a claim and returns the status, decoded body and Retry-After.
+func (sp *serveProcess) claimNext(t *testing.T, query, body string) (int, map[string]any, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, sp.url("/v0/beads/issues:claimNext"+query), strings.NewReader(body))
 	if err != nil {
@@ -50,7 +51,7 @@ func (sp *serveProcess) claimNext(t *testing.T, query, body string) (int, map[st
 			t.Fatalf("decode claimNext body %q: %v", raw, err)
 		}
 	}
-	return resp.StatusCode, m
+	return resp.StatusCode, m, resp.Header.Get("Retry-After")
 }
 
 // claimedID reads the id out of a claimNext body, or "" when nothing was
@@ -79,6 +80,11 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 	bd := buildEmbeddedBD(t)
 	p := newSharedProxiedProject(t, bd, "srvcnx")
 	sp := startServe(t, bd, p.dir, bdProxiedEnv(p.dir))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("bd serve stderr:\n%s", sp.stderr.String())
+		}
+	})
 
 	// The loop this operation serves, and the read-back that proves the claim
 	// is a property of the stored row rather than of the response body.
@@ -86,7 +92,7 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 		issue := bdProxiedCreate(t, bd, p.dir, "claim-next over http", "-p", "0",
 			"--label", "cnx-solo")
 
-		status, body := sp.claimNext(t, "?label=cnx-solo", `{"actor":"poller-a"}`)
+		status, body, _ := sp.claimNext(t, "?label=cnx-solo", `{"actor":"poller-a"}`)
 		if status != http.StatusOK {
 			t.Fatalf("claimNext: status = %d, want 200: %v", status, body)
 		}
@@ -102,7 +108,7 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 
 		// The queue this filter describes is now drained, which is a 200 with
 		// the member ABSENT rather than any kind of refusal.
-		status, body = sp.claimNext(t, "?label=cnx-solo", `{"actor":"poller-b"}`)
+		status, body, _ = sp.claimNext(t, "?label=cnx-solo", `{"actor":"poller-b"}`)
 		if status != http.StatusOK {
 			t.Fatalf("drained claimNext: status = %d, want 200: %v", status, body)
 		}
@@ -116,9 +122,8 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 	// listing-then-claim composition cannot promise, because the row moves
 	// between the two requests.
 	//
-	// The assertion is on DUPLICATES rather than on timing, so it is
-	// deterministic: however the goroutines interleave, a row won twice is a
-	// broken guarantee and a row won once is the guarantee kept.
+	// Contention may refuse a request with busy. A reported win must be unique
+	// and durable; an unreported row must stay ready.
 	t.Run("concurrent claimants never win the same row", func(t *testing.T) {
 		const rows = 6
 		want := map[string]bool{}
@@ -128,45 +133,105 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 			want[issue.ID] = true
 		}
 
-		// More claimants than rows, so the surplus must come back empty rather
-		// than duplicating a win.
+		// More claimants than rows, each issuing exactly one request.
 		const claimants = rows + 3
 		var (
-			mu  sync.Mutex
-			won []string
-			wg  sync.WaitGroup
+			mu    sync.Mutex
+			won   []string
+			empty int
+			wg    sync.WaitGroup
 		)
 		for i := 0; i < claimants; i++ {
 			wg.Add(1)
 			go func(n int) {
 				defer wg.Done()
-				status, body := sp.claimNext(t, "?label=cnx-race", `{"actor":"racer"}`)
-				if status != http.StatusOK {
-					t.Errorf("claimant %d: status = %d, want 200: %v", n, status, body)
+				status, body, retryAfter := sp.claimNext(t, "?label=cnx-race", `{"actor":"racer"}`)
+				if status == http.StatusServiceUnavailable && body["code"] == "busy" {
+					seconds, err := strconv.ParseUint(retryAfter, 10, 64)
+					if err != nil || seconds == 0 {
+						t.Errorf("claimant %d: busy response has invalid Retry-After %q: %v", n, retryAfter, body)
+					}
 					return
 				}
-				if id := claimedID(t, body); id != "" {
-					mu.Lock()
-					won = append(won, id)
-					mu.Unlock()
+				if status != http.StatusOK {
+					t.Errorf("claimant %d: status = %d, want 200 or 503/busy: %v", n, status, body)
+					return
 				}
+				id := claimedID(t, body)
+				mu.Lock()
+				if id != "" {
+					won = append(won, id)
+				} else {
+					empty++
+				}
+				mu.Unlock()
 			}(i)
 		}
 		wg.Wait()
 
-		seen := map[string]bool{}
+		seen := map[string]string{}
 		for _, id := range won {
-			if seen[id] {
+			if _, present := seen[id]; present {
 				t.Errorf("%s was won TWICE; the claim is not atomic, which is the whole reason this operation exists", id)
 			}
-			seen[id] = true
+			seen[id] = "racer"
 			if !want[id] {
 				t.Errorf("%s was won but is not one of this case's ready rows", id)
 			}
 		}
-		if len(won) != rows {
-			t.Errorf("%d claimants won %d of %d rows; every ready row must go to exactly one of them",
-				claimants, len(won), rows)
+		if len(won) == 0 {
+			t.Errorf("%d concurrent claimants won no rows; the case must exercise a durable win", claimants)
+		}
+
+		remaining := map[string]bool{}
+		for id := range want {
+			shown := bdProxiedShow(t, bd, p.dir, id)
+			if actor, reported := seen[id]; reported {
+				if string(shown.Status) != "in_progress" || shown.Assignee != actor {
+					t.Errorf("reported win %s: status %q assignee %q, want in_progress/%s", id, shown.Status, shown.Assignee, actor)
+				}
+			} else if string(shown.Status) != "open" || shown.Assignee != "" {
+				t.Errorf("unreported row %s: status %q assignee %q, want open/unassigned; a claim landed without a successful response", id, shown.Status, shown.Assignee)
+			} else {
+				remaining[id] = true
+			}
+		}
+		if empty > 0 && len(remaining) > 0 {
+			t.Errorf("%d claimants reported an empty queue while %d original rows remain ready", empty, len(remaining))
+		}
+		if t.Failed() {
+			return
+		}
+
+		// New work starts only after every unreported row is proven unchanged.
+		toDrain := len(remaining)
+		for i := 0; i < toDrain; i++ {
+			status, body, _ := sp.claimNext(t, "?label=cnx-race", `{"actor":"drainer"}`)
+			if status != http.StatusOK {
+				t.Fatalf("draining claim %d: status = %d, want 200: %v", i, status, body)
+			}
+			id := claimedID(t, body)
+			if !remaining[id] {
+				t.Fatalf("draining claim won %q, want one of the still-ready rows: %v", id, remaining)
+			}
+			delete(remaining, id)
+			seen[id] = "drainer"
+		}
+		if len(seen) != rows {
+			t.Fatalf("claimed %d of %d rows; every ready row must have exactly one reported win", len(seen), rows)
+		}
+		for id := range want {
+			shown := bdProxiedShow(t, bd, p.dir, id)
+			if string(shown.Status) != "in_progress" || shown.Assignee != seen[id] {
+				t.Errorf("final row %s: status %q assignee %q, want in_progress/%s", id, shown.Status, shown.Assignee, seen[id])
+			}
+		}
+		status, body, _ := sp.claimNext(t, "?label=cnx-race", `{"actor":"drainer"}`)
+		if status != http.StatusOK {
+			t.Fatalf("drained claimNext: status = %d, want 200: %v", status, body)
+		}
+		if _, present := body["claimed"]; present {
+			t.Errorf("a drained queue answered with %v; absence is the signal", body["claimed"])
 		}
 	})
 
@@ -177,7 +242,7 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 		mine := bdProxiedCreate(t, bd, p.dir, "wanted", "-p", "0", "--label", "cnx-want")
 		bdProxiedCreate(t, bd, p.dir, "unwanted", "-p", "0", "--label", "cnx-avoid")
 
-		status, body := sp.claimNext(t, "?label=cnx-want", `{"actor":"picky"}`)
+		status, body, _ := sp.claimNext(t, "?label=cnx-want", `{"actor":"picky"}`)
 		if status != http.StatusOK {
 			t.Fatalf("filtered claimNext: status = %d, want 200: %v", status, body)
 		}
@@ -187,7 +252,7 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 	})
 
 	t.Run("a limit is refused rather than dropped", func(t *testing.T) {
-		status, body := sp.claimNext(t, "?limit=1", `{"actor":"poller-a"}`)
+		status, body, _ := sp.claimNext(t, "?limit=1", `{"actor":"poller-a"}`)
 		if status != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400: %v", status, body)
 		}
