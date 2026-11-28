@@ -2,9 +2,17 @@
 
 Thank you for your interest in contributing to bd! This document provides guidelines and instructions for contributing.
 
+This guide includes the upstream contribution and distribution procedures.
+For `marlon-costa-dc/beads`, [FORK.md](FORK.md) owns branch and release roles,
+and [AGENTS.md](AGENTS.md) owns agent entrypoints and workflow requirements.
+Fork PRs target `dc-use`; upstream PRs target `gastownhall/beads` `main`.
+
+<!-- Datacosmos contribution guidance revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 ## Issues and pull requests
 
-GitHub Issues is the public tracker. Use an issue when it adds context
+GitHub Issues is the upstream public tracker; issue availability in a fork
+depends on that repository's settings. Use an issue when it adds context
 reviewers need: a user-visible bug, a behavior or design change worth
 discussing first, or work that spans several pull requests. The issue holds
 why the change is needed, what it affects, and how we will know it works; file
@@ -57,7 +65,7 @@ area is reviewed first.
   (it reads `.bazelversion`). **Required:** Bazel is the build and test system
   CI gates on, and the pre-commit (nogo lint) and pre-push (test suite) hooks
   run it.
-- Go (see `go.mod` for the required version; currently 1.26+), for `make
+- Go (use the version declared in `go.mod`), for `make
   install` and the `go test` inner loop
 - Git
 - A C compiler (CGO is required for the embedded Dolt database)
@@ -287,7 +295,7 @@ Maintainers and agents follow [PR_MAINTAINER_GUIDELINES.md](PR_MAINTAINER_GUIDEL
 
 ### Refactoring Campaign PR Intake Checklist
 
-Before starting a rewrite, cleanup, or large refactoring pass, maintainers and agents must review open contributor PRs that touch the same area. Use this checklist to decide whether to merge, rebase, incorporate, or close each PR.
+Before starting a rewrite, cleanup, or large refactoring pass, maintainers and agents must review open contributor PRs that touch the same area. Use this checklist to decide whether to integrate, incorporate, or close each PR under the destination repository's history policy.
 
 1. Identify overlap:
    - Read the PR description, changed files, linked issues, and latest review comments.
@@ -299,9 +307,9 @@ Before starting a rewrite, cleanup, or large refactoring pass, maintainers and a
    - Merge it before the refactor when that reduces conflict risk.
    - Preserve the contributor's commits and attribution unless the contributor agrees to a squash or rework.
 
-3. Request a rebase when needed:
-   - Ask for a rebase if the PR is still valid but conflicts with main or depends on code that has moved.
-   - Give concrete instructions about the new target files or APIs.
+3. Reconcile changes in the integration base:
+   - Maintainers resolve base-only conflicts in the contributor's branch, following [PR_MAINTAINER_GUIDELINES.md](PR_MAINTAINER_GUIDELINES.md). This fork preserves history with merges rather than rebases or force pushes.
+   - Ask the contributor for substantive changes only when their context is required; give concrete instructions about the affected files or APIs.
    - Do not rewrite the same work in parallel while waiting unless there is a release blocker or security issue.
 
 4. Preserve tests and intent:

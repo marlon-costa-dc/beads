@@ -2,6 +2,14 @@
 
 This is the source of truth for agents triaging, reviewing, landing, closing, or otherwise maintaining pull requests for beads.
 
+For this Datacosmos fork, [FORK.md](FORK.md) and [AGENTS.md](AGENTS.md)
+define the integration destination, history preservation and execution
+entrypoints. Fork changes target `dc-use`; upstream `main` examples do not
+authorize customizations of the fork's `main` mirror. The review requirements
+below continue to apply.
+
+<!-- Datacosmos contribution guidance revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 ## Philosophy
 
 Help contributors get to the finish line. Optimize for community throughput.
@@ -33,9 +41,13 @@ anything that merges on green — includes a prior-art pass over **older open PR
 and issues**:
 
 ```bash
-scripts/pr-preflight.sh --search "<topic keywords>"
-gh search prs --repo gastownhall/beads --state open "<bug keywords>"
+scripts/pr-preflight.sh --search "<topic keywords>" --repo marlon-costa-dc/beads
+gh search prs --repo marlon-costa-dc/beads --state open "<bug keywords>"
 ```
+
+These are maintainer command references; agents follow the root Make
+entrypoint rule. Check upstream prior art separately with
+`--repo gastownhall/beads`, preserving the repository identity of every PR.
 
 The rule at the top of this section always covered implementing, competing, and
 closing; the missing case was *merging*: a newer PR under review can itself be
@@ -77,7 +89,7 @@ Use these recommendations after review:
 
 - **Easy win**: The PR turns out to fit easy-win criteria after all.
 - **Merge**: Recommend merge. The PR is well-tested, broadly useful, well-documented, and ready as-is.
-- **Merge-fix**: Merge the PR as-is, then push a follow-up fix to `main`. Use when the remaining issues are safe to repair afterward.
+- **Merge-fix**: Merge the PR as-is, then publish a follow-up fix through the configured integration branch's workflow. Use when the remaining issues are safe to repair afterward.
 - **Fix-merge**: Pull the PR locally, make substantial fixes on the contributor branch, then push the branch so the original PR can merge. Use when the PR is busted but valuable and maintainer edits are possible.
 - **Cherry-pick**: Keep only selected items from a PR with multiple features or fixes. Commit the useful parts locally with attribution, then close the PR with an explanation.
 - **Split-merge**: Split a multi-concern PR into separate commits, then push all accepted parts with attribution to the original contributor.
@@ -136,6 +148,12 @@ These rules apply to everyone who can merge — human maintainers and agents ali
 - Before finishing, re-read the PR, latest comments, review threads, and linked issues; address or explicitly note any unresolved action items.
 
 ### Rebases are maintainer work
+
+This section describes upstream repositories whose history policy permits
+rebasing. In this fork, maintainers reconcile the current `dc-use` tip with
+`git merge --no-ff` and preserve all contributor commits; neither rebase nor
+force-push is permitted. The responsibility for resolving a moved base
+remains with the maintainer in either workflow.
 
 Do not ask a contributor to rebase when that is the only thing left. If the
 review verdict is "correct once rebased," the verdict is **fix-merge**: check

@@ -3,6 +3,8 @@ title: Integrations
 description: Browse every beads editor and agent integration, from bd setup recipes to MCP-based clients
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; Copilot CLI recipe classification. */}
+
 Beads integration pages are based on two sources of support in the repository:
 
 - Built-in `bd setup` recipes from `internal/recipes/recipes.go`
@@ -22,6 +24,7 @@ bd setup --list
 | `claude` | [Claude Code](/integrations/claude-code) | Claude hooks and `CLAUDE.md` |
 | `codex` | [Codex](/integrations/codex) | Beads skill, `AGENTS.md`, and Codex hooks |
 | `cody` | [Sourcegraph Cody](/integrations/cody) | `.cody/rules/beads.md` |
+| `copilot` | [GitHub Copilot CLI](/integrations/copilot-cli) | `.copilot-plugin/plugin.json` and `.github/copilot-instructions.md` |
 | `cursor` | [Cursor](/integrations/cursor) | `.cursor/rules/beads.mdc` + `.cursor/hooks.json` |
 | `factory` | [Factory.ai Droid](/integrations/factory) | `AGENTS.md` |
 | `gemini` | [Gemini CLI](/integrations/gemini) | Gemini hooks and `GEMINI.md` |
@@ -40,8 +43,6 @@ These integrations use the Beads MCP server rather than a dedicated `bd setup` r
   MCP-capable client.
 - [GitHub Copilot](/integrations/github-copilot) — Copilot in VS Code via
   MCP.
-- [GitHub Copilot CLI](/integrations/copilot-cli) — the Copilot coding-agent
-  CLI.
 
 ## Other Integration Surfaces
 

@@ -1,9 +1,14 @@
 ---
 title: Observability (OpenTelemetry)
-description: Exporting bd metrics and traces over OpenTelemetry (OTLP), with a local VictoriaMetrics and Grafana stack, env vars, and a metric reference.
+description: Export bd metrics over OTLP HTTP and inspect local traces, with a VictoriaMetrics and Grafana stack, environment variables, and a metric reference.
 ---
 
-Beads exports metrics via OTLP HTTP. Telemetry is **disabled by default** — zero overhead when no variable is set.
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; OpenTelemetry activation and environment boundaries. */}
+
+Beads exports OpenTelemetry metrics via OTLP HTTP. OpenTelemetry is
+**disabled by default** and is separate from the
+[command-usage metrics](/reference/faq#does-bd-collect-usage-metrics) controlled
+by `bd metrics`.
 
 ## Recommended local stack
 
@@ -20,9 +25,10 @@ docker compose up -d
 
 ## Configuration
 
-Telemetry is **explicit opt-in**. Set `BD_OTEL_ENABLED=true` and configure the
-exporter via standard OpenTelemetry SDK environment variables — both go in
-your shell profile or workspace `.env`:
+OpenTelemetry is **explicit opt-in**. Set `BD_OTEL_ENABLED=true` and configure
+the exporter via standard OpenTelemetry SDK environment variables in your
+shell profile or the environment of the process launching `bd`. The
+`.beads/.env` loader does not accept standard `OTEL_*` variables.
 
 ```bash
 export BD_OTEL_ENABLED=true
@@ -33,8 +39,10 @@ A standard `OTEL_*` variable alone will not turn bd telemetry on — `bd` won't
 auto-activate from a machine-global `OTEL_*` setting that was set for some
 other instrumented tool.
 
-Log export is not implemented yet. `BD_OTEL_LOGS_URL` is reserved for a future
-VictoriaLogs exporter and does not activate telemetry today.
+Log export is not implemented yet; `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is
+reserved for it. The legacy `BD_OTEL_LOGS_URL` selector still activates
+OpenTelemetry and translates to that setting, even though no logs are
+exported. See [legacy environment variables](#legacy-environment-variables-deprecated).
 
 ### Shell profile (recommended)
 
@@ -48,7 +56,7 @@ export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://localhost:8428/opentelemetry/a
 
 | Variable | Example | Description |
 |----------|---------|-------------|
-| `BD_OTEL_ENABLED` | `true` | **Master switch.** Activates telemetry. Without it, the variables below are ignored. |
+| `BD_OTEL_ENABLED` | `true` | Activates OpenTelemetry. The legacy selectors below can also opt in; standard `OTEL_*` variables alone cannot. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | `http://localhost:8428/opentelemetry/api/v1/push` | Push metrics to an OTLP HTTP receiver. |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | `http://localhost:9428/insert/opentelemetry/v1/logs` | Push logs to an OTLP HTTP receiver (reserved for future log export). |
 | `OTEL_TRACES_EXPORTER` | `console` | Write spans to stderr (dev/debug). |

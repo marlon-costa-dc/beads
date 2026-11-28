@@ -3,7 +3,7 @@ title: Installation
 description: Install the bd CLI, Claude Code plugin, and MCP server on macOS, Linux, Windows, and FreeBSD via Homebrew, npm, or go install
 ---
 
-{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; macOS installer environment example. */}
+{/* Documentation revision: 1.2; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; macOS installer environment and MCP host prerequisites. */}
 
 Complete installation guide for all platforms.
 
@@ -20,7 +20,8 @@ Beads has several components - here's what they are and when you need them:
 **How they relate:**
 - The **bd CLI** is the core - install it first via Homebrew, npm, or script
 - The **Plugin** enhances Claude Code with slash commands but *requires* the CLI installed
-- The **MCP server** is an *alternative* to the CLI for environments without shell access
+- The **MCP server** gives agents without shell access an interface to the CLI;
+  the machine running `beads-mcp` still needs `bd` installed
 
 **Important:** Beads is installed system-wide, not cloned into your project. The `.beads/` directory in your project only contains the issue database.
 
@@ -30,7 +31,7 @@ Beads has several components - here's what they are and when you need them:
 |-------------|-----------------|
 | Claude Code, Cursor, Windsurf | bd CLI (+ optional Plugin for Claude Code) |
 | GitHub Copilot (VS Code) | bd CLI + MCP server |
-| Claude Desktop (no shell) | MCP server only |
+| Claude Desktop (no shell) | bd CLI + MCP server on the MCP host |
 | Terminal / scripts | bd CLI only |
 | CI/CD pipelines | bd CLI only |
 
@@ -373,7 +374,9 @@ This setup is currently project-scoped only. It writes `.copilot-plugin/plugin.j
 
 ### MCP Server (Alternative)
 
-Use MCP only when CLI is unavailable (Claude Desktop, Sourcegraph Amp without shell):
+Use MCP when the agent cannot invoke the CLI directly (Claude Desktop,
+Sourcegraph Amp without shell). Install the bd CLI on the MCP host first,
+then install the server:
 
 ```bash
 # Using uv (recommended)
