@@ -788,6 +788,9 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 		// rather than in matrix.test-flags, so editing the matrix cannot
 		// silently drop it.
 		mainTestCommand = "go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./..."
+		prTestCommand   = "set -o pipefail\nrc=0\n" + mainTestCommand +
+			` 2>&1 | tee "$RUNNER_TEMP/macos-test.log" || rc=$?` + "\n" +
+			`exit "$rc"` + "\n"
 	)
 
 	workflows := map[string]ciWorkflow{
@@ -807,6 +810,12 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 	}
 	assertStepEnvValue(t, mainTest, "Test", "BEADS_TEST_BD_BINARY", workspaceBDBinary)
 
+	prTest := workflows["pr.yml"].job(t, "test-macos")
+	assertStepRunsExactly(t, prTest, "Build", buildCommand)
+	assertStepRunsExactly(t, prTest, "Test", prTestCommand)
+	assertStepsBefore(t, prTest, []string{"Build"}, []string{"Test"})
+	assertStepEnvValue(t, prTest, "Test", "BEADS_TEST_BD_BINARY", workspaceBDBinary)
+
 	for workflowName, workflow := range workflows {
 		for jobName, job := range workflow.Jobs {
 			for _, step := range job.Steps {
@@ -816,6 +825,62 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPRMacOSTestLogPreservesOutputAndExitStatus(t *testing.T) {
+	bash := requireHostTool(t, "bash")
+	job := readCIWorkflow(t, "pr.yml").job(t, "test-macos")
+	step := job.step(t, "Test")
+	if step.ID != "test" || step.If != "" || (step.ContinueOnError != nil && step.ContinueOnError != false) {
+		t.Errorf("macOS Test must remain required: id=%q if=%q continue-on-error=%v", step.ID, step.If, step.ContinueOnError)
+	}
+	assertTestStepKeepsExitStatus(t, step)
+
+	upload := job.step(t, "Upload macOS test log")
+	if upload.If != "failure() && steps.test.outcome == 'failure'" || upload.TimeoutMinutes != 3 ||
+		upload.Uses != "actions/upload-artifact@"+uploadArtifactSHA ||
+		(upload.ContinueOnError != nil && upload.ContinueOnError != false) {
+		t.Errorf("macOS test log upload must be pinned, bounded and required after test failure: %+v", upload)
+	}
+	wantUpload := map[string]string{
+		"name":              "macos-test-log-${{ github.run_attempt }}",
+		"path":              "${{ runner.temp }}/macos-test.log",
+		"retention-days":    "7",
+		"if-no-files-found": "error",
+	}
+	if !reflect.DeepEqual(upload.With, wantUpload) {
+		t.Errorf("macOS test log upload = %v, want %v", upload.With, wantUpload)
+	}
+	assertStepsBefore(t, job, []string{"Test"}, []string{upload.Name})
+
+	for _, status := range []int{0, 23} {
+		t.Run(fmt.Sprintf("exit_%d", status), func(t *testing.T) {
+			dir := t.TempDir()
+			script := `go() {
+  printf 'test stdout\n'
+  printf 'test stderr\n' >&2
+  return "$MACOS_LOG_TEST_EXIT"
+}
+` + step.Run
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-e", "-c", script)
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"RUNNER_TEMP=" + msysPath(dir),
+				"MACOS_LOG_TEST_EXIT=" + strconv.Itoa(status),
+			}
+			out, err := cmd.CombinedOutput()
+			if got := exitCode(err); got != status {
+				t.Fatalf("Test exit = %d, want %d: %v\n%s", got, status, err, out)
+			}
+			const wantOutput = "test stdout\ntest stderr\n"
+			if string(out) != wantOutput {
+				t.Errorf("job output = %q, want %q", out, wantOutput)
+			}
+			if got := readPolicyFile(t, dir, "macos-test.log"); got != wantOutput {
+				t.Errorf("saved log = %q, want %q", got, wantOutput)
+			}
+		})
 	}
 }
 

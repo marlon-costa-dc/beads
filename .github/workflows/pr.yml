@@ -914,6 +914,7 @@ jobs:
         run: go build -v -tags gms_pure_go ./cmd/bd
 
       - name: Test
+        id: test
         env:
           BEADS_TEST_BD_BINARY: ${{ github.workspace }}/bd
           GOCACHE: ${{ runner.temp }}/go-cache/race
@@ -924,7 +925,21 @@ jobs:
         # intermittently dies on the alarm and the panic names whichever test was
         # in flight, which reads like a hang instead of the clock running out. 30m
         # matches every other -race lane here for this same code.
-        run: go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./...
+        run: |
+          set -o pipefail
+          rc=0
+          go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./... 2>&1 | tee "$RUNNER_TEMP/macos-test.log" || rc=$?
+          exit "$rc"
+
+      - name: Upload macOS test log
+        if: failure() && steps.test.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: macos-test-log-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-test.log
+          retention-days: 7
+          if-no-files-found: error
 
   #
   # F7a: fold of a 3-host matrix (native, msys2, cygwin) into one sequential
