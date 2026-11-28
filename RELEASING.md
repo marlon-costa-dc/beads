@@ -2,6 +2,16 @@
 
 This document describes the complete release process for beads, including GitHub releases, Homebrew, PyPI (MCP server), and npm packages.
 
+This is the **upstream** procedure for `gastownhall/beads` and its
+distribution accounts. The `marlon-costa-dc/beads` fork uses `dc-use` and
+`vX.Y.Z-dc.N` tags, with its own workflow and assets; see
+[Fork operations](engdocs/FORK_OPERATIONS.md#release-procedures) and
+[FORK.md](FORK.md). Upstream release commands below do not grant access to
+those accounts or replace the fork's release procedure.
+
+Fork scope review: version 1.0 — 2026-11-28 — Marlon Costa
+<marlon.costa@datacosmos.com.br>.
+
 ## Table of Contents
 
 - [Overview](#overview)

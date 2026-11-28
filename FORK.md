@@ -1,7 +1,17 @@
 # Datacosmos fork workflow
 
+| Revision | Date | Author |
+| --- | --- | --- |
+| 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> |
+
 This fork publishes qualified beads releases from `dc-use`. Keep only changes
 with a current downstream consumer.
+
+This policy applies to `marlon-costa-dc/beads`; upstream is
+[`gastownhall/beads`](https://github.com/gastownhall/beads). The contributor
+workflow and approval requirements are defined in [AGENTS.md](AGENTS.md).
+Use the [fork operations runbook](engdocs/FORK_OPERATIONS.md) for mirror
+credentials, historical branch roles, and operational verification.
 
 | Branch | Purpose |
 | --- | --- |
@@ -10,6 +20,12 @@ with a current downstream consumer.
 | `contrib/<subject>` | One generally useful change based on official `main`. Open its PR directly against the upstream repository. |
 | `adopt/<subject>` | An upstream PR or other third-party change awaiting integration. Record its source SHA and preserve authorship. |
 | `super/<integration>` | A dedicated working branch for a cross-component integration or large change. Integrate only qualified changes into `dc-use`; never release from this branch. |
+
+Fork changes start from `origin/dc-use` in a dedicated worktree and change
+branch, including `integrate/<subject>` lanes. Open their PRs against
+`dc-use` and preserve ancestry with a merge commit (`--no-ff`); never rebase
+or force-push an integration branch. The `contrib/<subject>` lane above is
+for a separate contribution to upstream, whose PR targets upstream `main`.
 
 Before retaining a local change, reproduce the consumer's need on upstream
 `main` and check existing upstream PRs. Use the upstream implementation when
@@ -21,6 +37,12 @@ The sync workflow belongs on the default branch `dc-use` so scheduled runs
 can update the mirror without putting workflow files on `main`. A sync that
 advances the mirror does not release anything: integrate it into `dc-use`
 through one reviewed PR with the native checks.
+
+Advancing the exact mirror by fast-forward does not require a separate fork
+integration PR. Scheduled sync requires the repository-scoped GitHub App
+described in the runbook; a successful manual mirror update does not verify
+that recurring automation. Fork changes and release qualification still go
+through `dc-use`.
 
 For a legacy divergent fork `main`, preserve it under a durable branch and
 reconcile the migration with the repository owner before enabling the mirror.

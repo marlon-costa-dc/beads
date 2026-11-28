@@ -3,13 +3,22 @@ title: Dolt Backend for Beads
 description: "How beads uses Dolt for versioned issue storage: embedded vs server mode, remotes, sync, and backups"
 ---
 
+<Note>
+This page describes the development branch, including changes newer than
+the published CLI reference's v1.3.4 pin. For the released behavior, read
+the [v1.3.4 version of this page](https://github.com/gastownhall/beads/blob/v1.3.4/docs/architecture/dolt.md)
+alongside the [CLI reference](/cli-reference/index).
+</Note>
+
+{/* Review revision: 1.0 | Date: 2026-11-28 | Author: Marlon Costa <marlon.costa@datacosmos.com.br> | Scope: release boundary, SQL durability versus history, and managed-server configuration limits. */}
+
 Beads uses Dolt as its storage backend. Dolt provides a version-controlled SQL database with cell-level merge, native branching, and two deployment modes.
 
 ## Why Dolt?
 
 - **Native version control** — cell-level diffs and merges, not line-based
 - **Multi-writer support** — server mode enables concurrent agents
-- **Built-in history** — every write creates a Dolt commit
+- **Built-in history** — Dolt commits record saved changes according to the [auto-commit policy](#auto-commit-behavior)
 - **Native branching** — Dolt branches independent of git branches
 - **Single-binary option** — embedded mode for solo users (no server needed)
 
@@ -511,14 +520,19 @@ stop batching.
 **Server config file.** For a server bd launches with its default
 configuration, bd writes the shared server's config to
 `~/.beads/shared-server/dolt-server-config.yaml` and passes it with
-`--config`. bd rewrites it on every start, so edits to it do not last. With a
-Dolt too old for that config, bd passes command-line flags instead, and Dolt
+`--config`. bd rewrites it on every start, so edits to it do not last. If the
+version probe cannot establish support for that config, bd passes
+command-line flags instead, and Dolt
 then writes a template to `~/.beads/shared-server/dolt/config.yaml` that
 records those flag values and leaves its other settings commented out. The
 bd-launched server does not read that template, so its server settings have no
 effect. bd itself still reads the template's `listener.port` when it resolves
 the shared server's port: after `BEADS_DOLT_SERVER_PORT` and bd's port file,
-ahead of `dolt.port` in config.yaml. Servers you configure and run yourself
+ahead of `dolt.port` in config.yaml. A recognized version below the required
+minimum is refused before launch; an indeterminate version can still take
+the flag-based route described here. See
+[Which Dolt version to install](#which-dolt-version-to-install).
+Servers you configure and run yourself
 (external or proxied) use whatever config you give them.
 
 **SQL file access.** The generated config sets Dolt's `secure_file_priv` to a
@@ -533,8 +547,10 @@ empty `secure_file_priv`, would let any local process that can open that port
 read and write your files through SQL. bd never uses those statements. To use
 them yourself, create the directory and keep the files in it; bd does not add
 it to `.beads/.gitignore`, so files there show as untracked. A server started
-with command-line flags (a Dolt too old for the config) keeps Dolt's default,
-because the config file is the only place the setting can be made.
+with command-line flags because config support could not be established
+keeps Dolt's default: the generated config is what applies this restriction.
+Do not assume SQL file access is confined on that route or on an external
+server; inspect that server's `secure_file_priv` setting.
 
 If Dolt rejects the generated configuration, startup fails and reports the
 server log path. Check that log and correct the Dolt installation before

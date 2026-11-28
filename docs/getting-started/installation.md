@@ -3,6 +3,8 @@ title: Installation
 description: Install the bd CLI, Claude Code plugin, and MCP server on macOS, Linux, Windows, and FreeBSD via Homebrew, npm, or go install
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; macOS installer environment example. */}
+
 Complete installation guide for all platforms.
 
 ## Components Overview
@@ -88,7 +90,7 @@ The installer will:
 On macOS, the script preserves the downloaded binary signature by default. If you explicitly want ad-hoc local re-signing, opt in:
 
 ```bash
-BEADS_INSTALL_RESIGN_MACOS=1 curl -fsSL https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh | BEADS_INSTALL_RESIGN_MACOS=1 bash
 ```
 
 ### Comparison of Installation Methods

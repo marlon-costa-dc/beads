@@ -1,7 +1,16 @@
 # Testing Guide
 
 `TESTING.md` is the single authority for test commands, test selection, and
-test design in this repository. Use the commands here for local work.
+test design in this repository. The root [Makefile](../Makefile) owns the
+commands agents may execute, under [AGENTS.md](../AGENTS.md). Agents use
+selector-free root Make verbs. Bare Bazel, Go and script commands below
+document CI implementation and maintainer diagnostics; they do not authorize
+an agent to bypass Make. If an operation has no root Make verb, report the
+missing entrypoint rather than inventing a target or passing a hidden selector.
+
+| Version | Date | Author | Change |
+|---|---|---|---|
+| Fork review 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align execution entrypoints, local CI tiers and container guidance with the fork. |
 
 ## Building and Testing: Bazel Is the Gate
 
@@ -17,7 +26,8 @@ Install [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`; it
 reads `.bazelversion`. The pre-commit hook (nogo on staged packages) and the
 pre-push hook (the test lane) both need it.
 
-Where actions run is per machine, never committed:
+For local development, configure where actions run per machine. CI uses the
+committed policy in [Required Check Topology](CI_REQUIRED_CHECK_TOPOLOGY.md#fork-local-execution):
 
 - **Contributors** read rbe-west's anonymous, read-only cache with
   `--config=fork-cache`: everything CI already executed is a cache hit, misses
@@ -29,8 +39,10 @@ Where actions run is per machine, never committed:
   gitignored `user.bazelrc` or `.bazelrc.local` (see the `.bazelrc` comments).
 - **Agent hosts** whose `~/.bazelrc` names the executor need neither flag.
 
-Each lane, as bazel.yml runs it (add your `--config=fork-cache` or
-`--config=remote-exec` when it is not your default):
+Each lane, as bazel.yml runs it. The underlying commands are a reference for
+maintainers and CI; agents use the existing root Make entrypoints. Cache and
+remote-execution flags require the corresponding endpoint to admit the host;
+the upstream anonymous cache does not admit GitHub-hosted runners.
 
 | Lane (bazel.yml job) | Command | Notes |
 |---|---|---|
@@ -41,10 +53,10 @@ Each lane, as bazel.yml runs it (add your `--config=fork-cache` or
 | Integration (`bazel-integration`) | `bazel test //... --config=integration` | The `integration`-tagged build. Runs with the read-only cache too. |
 | Dolt server (`bazel-doltserver`) | `bazel test //... --config=doltserver` | Starts its own `dolt sql-server` from the pinned binary; no docker. Also runs `//internal/httpclient:httpclient_served_provider_test`: the served write-role contracts through `bd serve`'s production Provider arm (`BEADS_HTTP_SERVED_SOURCE=provider`). |
 | cmd/bd Dolt server (`bazel-cmd-dolt`) | `bazel test //cmd/bd:bd_dolt_server_test --config=doltserver-cmd` | 32 shards of the integration-tagged cmd/bd suite (the slowest tests pinned to 16 of them). |
-| Embedded Dolt (`bazel-embedded`) | `bazel test //... --config=embedded` | Remote execution only in CI; locally it is slow. Also runs the served http tiers with `BEADS_HTTP_TEST_REQUIRED=1`: `//backend/http:http_served_test`, `//internal/httpclient:httpclient_served_test` and the command corpus `//backend/http/corpus:corpus_served_test`, each sharded through `tools/bazel/go_test_pinned_shard.sh`. |
-| Proxied server (`bazel-proxied`) | `bazel test //... --config=doltserver-proxied` | Remote execution only: 34 shards, each with a Dolt server. |
+| Embedded Dolt (`bazel-embedded`) | `bazel test //... --config=embedded` | Remote in upstream CI; also runs in this fork's full-local mode with an explicit cold-build budget. Runs the served http tiers with `BEADS_HTTP_TEST_REQUIRED=1`: `//backend/http:http_served_test`, `//internal/httpclient:httpclient_served_test` and the command corpus `//backend/http/corpus:corpus_served_test`, each sharded through `tools/bazel/go_test_pinned_shard.sh`. |
+| Proxied server (`bazel-proxied`) | `bazel test //... --config=doltserver-proxied` | 34 shards, each with a Dolt server; full-local runs one test action at a time while preserving each shard's internal concurrency. |
 | Dolt server + proxied (`bazel-dolt-race`) | `bazel test //... --config=dolt-race` | Both rows above in one invocation; CI runs this instead of them in mode `remote`. |
-| Server-Dolt storage (`bazel-server-storage`) | `bazel test //... --config=doltserver-integration` | Remote execution only. |
+| Server-Dolt storage (`bazel-server-storage`) | `bazel test //... --config=doltserver-integration` | 16 full-suite shards plus conformance and version-control targets; full-local runs one test action at a time. |
 | Server storage + cmd/bd Dolt server (`bazel-dolt-int`) | `bazel test //... --config=dolt-int` | The two rows above in one invocation; CI runs this instead of them in mode `remote`. No job-level `continue-on-error`: it reports a `server_storage_result` output (plain-gated, like `bazel-server-storage`) and a `cmd_dolt_result` output (advisory unless `BAZEL_CMD_DOLT_REQUIRED` is `true`, like `bazel-cmd-dolt`) separately, via a per-tier classify step over the BEP, since its members have different gating categories. |
 | Docs | `make check-docs` | `//test/docsync:docsync_test` and `//scripts/repochecks:doc_freshness_test` in the test lane's configuration, then `scripts/check-doc-flags.sh` against the pinned release. |
 
@@ -134,7 +146,7 @@ a unit test: use the real boundary when the defect could live there.
 | Need | Run | When |
 |---|---|---|
 | Docs-only validation | `git diff --check` and `make check-docs` | For prose-only changes; add any generated-doc or surface-specific link check the changed paths require. Do not run the full suite merely because a Markdown file changed. |
-| Focused red/green loop | `bazel test //path/to/package:package_test --config=ci --test_filter='^TestExactName$' --test_output=all` | While writing or fixing one behavior. Agents use only this form; an unchanged target returns its cached result. The run counts only when its log shows `--- PASS: TestExactName` and no `--- SKIP` for it or a subtest (see "Check That the Test Ran" below). Humans working offline may use the plain-Go `./scripts/test.sh -run '^TestExactName$' ./path/to/package/...`, which is not the gate. |
+| Focused red/green loop | Maintainer diagnostic: `bazel test //path/to/package:package_test --config=ci --test_filter='^TestExactName$' --test_output=all` | While writing or fixing one behavior. Agents use a declared root Make test verb; the current Makefile has no generic focused-test verb. An unchanged target returns its cached result. Execution evidence requires `--- PASS: TestExactName` and no `--- SKIP` for it or a subtest (see "Check That the Test Ran" below). Humans working offline may use the plain-Go `./scripts/test.sh -run '^TestExactName$' ./path/to/package/...`, which is not the gate. |
 | Affected-package confidence | `bazel test //path/to/package/... --config=ci` | After the focused test passes; include directly affected neighbors when their contract changed. |
 | Final gate | `make test` | Once after focused work on Go code is green: the whole test lane, mostly cache hits. |
 | Another lane's risk | that lane's command from the table above | When the change touches what that lane covers (integration-tagged files, the Dolt server path, embedded Dolt, pure-Go builds). |
@@ -234,12 +246,12 @@ rewrite them in an update mode:
   update switch its failure message names (`BD_UPDATE_GOLDEN=1`,
   `-update-ledger-doc`).
 
-These are plain `go test` runs, and the one place agents run `go test`:
-under Bazel a test runs from its runfiles tree, not your checkout, so it
-cannot rewrite the files, and `bazel test` of the same test only reports the
-drift. Review the regenerated diff, then confirm with `bazel test`. Where an
-agent host refuses `go test` even for these, leave the regeneration to a
-maintainer and say so in the PR.
+Under Bazel a test runs from its runfiles tree, not your checkout, so it
+cannot rewrite the files; testing the same target only reports the drift.
+The plain-Go commands above are maintainer procedures. Agents use the
+existing root generation verbs (`make corpus-regen`, `make githooks-regen`)
+and report any missing verb for other goldens. Review the regenerated diff,
+then validate through the applicable root Make gate and CI lane.
 
 ### Git Hooks
 
@@ -256,8 +268,8 @@ the suite CI gates on.
 ## Plain `go test` (Inner Loop)
 
 `./scripts/test.sh` is the plain-Go runner behind `make test-go`. It and
-this section's other plain-`go test` targets are for humans working offline;
-agents run `bazel test` (see "Choose the Smallest Useful Test" above). The
+this section's direct plain-`go test` commands are for humans working offline;
+agents use root Make verbs (see "Choose the Smallest Useful Test" above). The
 rules in "Test Environment and Readiness" below (the Dolt backends and their
 Bazel lanes, test fixtures, `testing.Short()`) apply to every test run. The
 runner sources `.buildflags`, creates an isolated test environment, applies
@@ -349,7 +361,9 @@ exist to run the Dolt suites set it. `BEADS_TEST_REQUIRE_SOCAT=1` does the
 same for the proxied subtests that bridge an external endpoint with `socat`
 (external-unix, the outage/reconnect matrix); `//cmd/bd:bd_proxied_test`
 sets it; the legacy GitHub proxied jobs retired in #7353 had no `socat`
-and left it unset.
+and left it unset. The fork's full-local `bazel-proxied` job installs `socat`
+and verifies its network-namespace prerequisite before running the same
+targets. Missing prerequisites fail the lane; they are not optional skips.
 
 Under Bazel, `bazel test //... --config=doltserver` runs the Dolt-backed
 domain, uow, tracker, doctor/fix, protocol and testutil suites on the `local`
@@ -357,13 +371,14 @@ backend (the `dolt-server` targets); they need no docker and execute
 remotely with `--config=remote-exec`. No Bazel target uses the `container`
 backend; only a human's plain `go test` with docker and the pulled image
 exercises it.
-PR Risk's heavier server tiers have configs of their own, run by bazel.yml
-only with remote execution, each in a job of its own (`bazel-proxied`,
+The heavier server tiers formerly owned by PR Risk have configs of their own,
+run by bazel.yml with remote execution or this fork's full-local policy,
+each in a job of its own (`bazel-proxied`,
 which in mode `remote` is folded with `bazel-doltserver` into
 `bazel-dolt-race`, and `bazel-server-storage`, which in mode `remote` is
 folded with `bazel-cmd-dolt` into `bazel-dolt-int`):
 `--config=doltserver-proxied` is the
-proxied-server cmd/bd tier ("Test (Proxied Dolt Cmd N/15)",
+proxied-server cmd/bd tier (34 shards,
 `//cmd/bd:bd_proxied_test`), and `--config=doltserver-integration` the
 server-Dolt storage tier ("Test (Server Dolt Conformance)", "Test (Server
 Dolt Full Suite N/16)", `//internal/storage/dolt:dolt_server_*_test`, plus
@@ -389,7 +404,8 @@ binary's own round-robin shards over every other top-level test
 splits the same way). After a change that moves test durations, regenerate the
 manifest from a run of the lane with `tools/bazel/pin_shards.py` (see its
 usage); a stale manifest only costs balance, never coverage. It runs where
-the integration lane runs (remote, or with the read-only cache). pr.yml's
+the integration lane runs (remote, with the admitted read-only cache, or
+full-local). pr.yml's
 gate requires it once `BAZEL_CMD_DOLT_REQUIRED` is `"true"`; pr.yml then
 also passes bazel.yml `cmd-dolt-required: true`, and the PR's
 `bazel-integration` lane runs `//... -//cmd/bd:bd_test`, so each cmd/bd
@@ -490,11 +506,12 @@ runtime and the pinned image are present (otherwise those suites self-skip),
 and from the local `dolt` CLI in the suites that use
 `testutil.RequireDoltBinary`. Lanes that set
 `BEADS_TEST_REQUIRE_DOLT_CONTAINER=1` fail instead of skipping. Two limitations
-of the containerized path are worth recognizing before reading a failure as a
-product bug. Neither failure mode manifests in production or on GitHub Actions:
-CI exercises this same containerized path green on every risk-tier PR, and
-`.github/workflows/pr-risk.yml` pulls the pinned image precisely to defeat the
-self-skip. A hang there is a real bug, not this section's subject.
+of the containerized path are relevant when reproducing a failure there.
+The current Bazel CI tiers use the `local` backend; PR Risk no longer pulls
+the image or owns those tiers. A passing local-backend lane therefore does
+not validate the container runtime or its networking. Diagnose a hang using
+the actual backend and its logs before assigning the cause to product code
+or to the container host.
 
 **Migration 0032 hangs over the wire protocol.** Migration `0032`
 (`drop_schema_migrations_applied_at`) hangs indefinitely when applied through
@@ -517,8 +534,9 @@ shape. Evidence chain in `be-j3szz`. Use `BEADS_TEST_SKIP=dolt` unless the
 container path is what you are testing.
 
 **Disabling Ryuk removes the container safety net.** This repository sets no
-`TESTCONTAINERS_RYUK_DISABLED`, so CI runs with Ryuk — testcontainers-go's
-orphan-reaper sidecar — enabled. The podman-rootless flow generally requires
+`TESTCONTAINERS_RYUK_DISABLED`; the container backend consequently uses
+testcontainers-go's default orphan-reaper sidecar, Ryuk. The current local
+Bazel backend launches no container or Ryuk sidecar. The podman-rootless flow generally requires
 turning it off by hand (`TESTCONTAINERS_RYUK_DISABLED=true`), because under
 rootless podman Ryuk frequently cannot start: it wants the runtime socket. See
 `be-w3n2m`. With Ryuk off, nothing reaps a container whose test process exited

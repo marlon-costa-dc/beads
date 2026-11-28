@@ -119,7 +119,9 @@ filegroup(
 exports_files(
     [
         ".github/workflows/bazel.yml",
+        ".github/workflows/fork-release.yml",
         ".github/workflows/upstream-sync.yml",
+        "Makefile",
         "beads.go",
         "docs/docs.json",
     ],

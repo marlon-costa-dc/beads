@@ -12,6 +12,16 @@
 
 **Docs:** https://beads.gascity.com/
 
+**Datacosmos fork:** This repository is `marlon-costa-dc/beads`. Fork changes
+integrate through reviewed PRs into `dc-use`; `main` is the fast-forward-only
+mirror of `gastownhall/beads/main`. See [FORK.md](FORK.md) for the branch and
+release policy and the [fork operations runbook](engdocs/FORK_OPERATIONS.md)
+for mirror credentials and verification. The product documentation, badges,
+and package-install commands below refer to upstream Beads; Datacosmos release
+qualification and Gas City pairing follow `FORK.md`.
+
+<!-- Datacosmos fork guidance revision: 1.0; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 Beads provides a persistent, structured memory for coding agents. It replaces messy markdown plans with a dependency-aware graph, allowing agents to handle long-horizon tasks without losing context.
 
 ```mermaid

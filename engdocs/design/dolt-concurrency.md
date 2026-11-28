@@ -1,6 +1,6 @@
 # Dolt Concurrency Model: Transaction-Based Shared Main
 
-> **Status**: Implemented — all-on-main is live, branch-per-worker retired
+> **Status**: All-on-main implemented; original migration proposal retained below
 > **Date**: 2026-02-22 (implemented 2026-02-24)
 > **Authors**: Steve Yegge
 > **Input**: Tim Sehn (Dolt co-founder), DoltHub blog 2026-02-18
@@ -8,14 +8,50 @@
 
 ---
 
+## Current implementation
+
+The server store opens on `main`; production writers do not create a branch
+per worker. The February proposal below explains that migration, but its
+in-transaction `DOLT_COMMIT` examples are historical. They are not the
+current ordering contract for direct server-mode issue operations.
+
+| Boundary | Implemented contract | Source |
+|---|---|---|
+| Issue operation | Commit the SQL transaction, attempt the operation's Dolt history commit, then repair the blocked state of recorded dependents. A failed trailing history commit is counted and logged because the data already landed. | `internal/storage/dolt/issue_operations_tx.go`, `runIssueOperationTxWithMessage` |
+| Transaction callback | Commit the regular SQL transaction before its Dolt revision. Without the events journal, the ignored-table transaction commits separately; a failure after the regular commit preserves `ErrCommitIndeterminate` and must not replay the callback. | `internal/storage/dolt/transaction.go`, `finishDoltTransactionRecording` |
+| Guarded delete | Hold the per-id fence through the mutation's SQL commit; release the lock and pinned connection before the blocked-state repair opens its own transaction. The repair reads committed state and does not repeat the delete or its version check. | `internal/storage/dolt/delete_fence.go`, `commitWithDeleteFence` |
+| Post-commit repair | Run outside the write's retry loop. Repair failure is observable without reporting the durable mutation as unapplied. Preserve the distinction between a failed repair and a missing history commit for a successful repair. | `internal/storage/dolt/store.go`, `recheckBlockedAfterCommit`; `internal/storage/dolt/blocked_recheck_raw.go` |
+| Test branch isolation | The shared-database fixture selects its branch on every new physical connection, without resetting intentional checkouts when an existing session is reused. A replacement session returns to the fixture's original branch. | `internal/storage/dolt/dolt_test.go`, `setupTestStore` |
+
+The [commit and recheck regression](../../internal/storage/dolt/close_recheck_blocked_test.go)
+also exercises a one-connection pool under the delete fence. The
+[connection replacement regression](../../internal/storage/dolt/store_branch_pin_test.go)
+requires a different physical connection ID while preserving the fixture's
+branch, database identity and data. These test fixtures do not reinstate
+branch-per-worker production behavior.
+
+Embedded and unit-of-work stores have their own transaction owners; the
+direct store's ordering must not be copied across those boundaries without
+checking their contracts. Likewise, the guarded-delete/comment race
+[characterized below](#guarded-delete-racing-a-comment) remains distinct
+from the repaired pool wait and blocked-state publication ordering.
+
+### Review record
+
+| Revision | Date | Reviewer | Scope |
+|---|---|---|---|
+| 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Separate the original proposal from implemented transaction, repair and fixture contracts; retain the original authorship and race characterization. |
+
 ## Problem Statement
+
+This section records the problem that motivated the original proposal.
 
 Beads is the universal data plane for multi-agent systems. Every agent role —
 workers, coordinators, observers, processors, patrols — reads and writes beads as their primary
 means of coordination. The Dolt concurrency model must serve **all** of them,
 not just individual workers.
 
-The system currently uses a **branch-per-worker** strategy for Dolt concurrency:
+At the time of the proposal, the system used a **branch-per-worker** strategy for Dolt concurrency:
 workers get their own Dolt branches, write in isolation, and merge to main later.
 
 This was designed to eliminate optimistic lock contention between concurrent
@@ -87,7 +123,7 @@ a bottleneck in practice.
 
 ### The Two Patterns
 
-**Pattern 1: Transaction-Wrapped Dolt Commits** (recommended for us)
+**Pattern 1: Transaction-Wrapped Dolt Commits** (recommended by the original proposal)
 ```sql
 BEGIN;
 INSERT INTO issues (id, title, status) VALUES ('gt-abc', 'Fix bug', 'open');
@@ -96,7 +132,7 @@ CALL DOLT_COMMIT('-Am', 'bd: create gt-abc');
 -- Transaction ends, changes are atomically visible
 ```
 
-**Pattern 2: Branch-Per-Client** (our current approach — retiring)
+**Pattern 2: Branch-Per-Client** (the pre-migration approach)
 ```sql
 CALL DOLT_BRANCH('worker-ace-1708642800');
 CALL DOLT_CHECKOUT('worker-ace-1708642800');
@@ -105,6 +141,10 @@ CALL DOLT_CHECKOUT('worker-ace-1708642800');
 ```
 
 ## Proposed Design: All-On-Main with Transaction Discipline
+
+The rules and code sketches in this section are the original migration
+proposal. For the implemented commit order, pool ownership and error
+semantics, use [Current implementation](#current-implementation).
 
 ### Principle
 
@@ -119,7 +159,7 @@ Every logical write operation (create bead, update status, close bead, add
 dependency, etc.) must be wrapped in `BEGIN` ... `CALL DOLT_COMMIT()`.
 
 ```go
-// BEFORE (current): auto-commit per statement, no transaction boundary
+// BEFORE the migration: auto-commit per statement, no transaction boundary
 func (s *DoltStore) CreateIssue(ctx, issue, actor) {
     s.db.Exec("INSERT INTO issues ...")  // auto-committed
     // DOLT_COMMIT happens later via maybeAutoCommit()
@@ -151,7 +191,7 @@ snapshot.
 
 #### Rule 3: Batch Mode Becomes Transaction-Scoped
 
-The current batch mode (accumulate changes, commit at a logical boundary)
+The pre-migration batch mode (accumulate changes, commit at a logical boundary)
 maps naturally to a long-lived transaction:
 
 ```go
@@ -183,7 +223,7 @@ if bdBranch := os.Getenv("BD_BRANCH"); bdBranch != "" {
 
 #### `transaction.go`: Add DOLT_COMMIT to Transactions
 
-The current `RunInTransaction` does `sql.BeginTx` / `Commit` but never calls
+Before the migration, `RunInTransaction` did `sql.BeginTx` / `Commit` but never called
 `DOLT_COMMIT`. This means SQL changes are committed to the working set but
 not to Dolt's version history. Another connection could then inadvertently
 include those changes in its own `DOLT_COMMIT`.
@@ -312,6 +352,9 @@ also updates it). Mitigation: use optimistic concurrency checks where needed
 
 ### Guarded delete racing a comment
 
+This characterization describes the current unresolved race, separately
+from the historical proposal above.
+
 A guarded delete (`ExpectedVersion` set, run under the per-id delete fence)
 and an `AddComment` on the same issue can overlap: each transaction reads
 the issue as present, and nothing orders the two. A comment never bumps
@@ -425,6 +468,9 @@ persisted constraint violations.
 
 ## Migration Strategy
 
+The following phases record the original migration plan, not outstanding
+instructions to move today's Dolt history commits back inside SQL transactions.
+
 ### Phase 1: Add Transaction Discipline (Non-Breaking)
 
 Modify `RunInTransaction` to include `DOLT_COMMIT` inside the SQL transaction.
@@ -512,6 +558,9 @@ far below the hundreds-per-second ceiling.
 
 ## Open Questions
 
+These questions were recorded with the proposal. Current transaction and
+pool decisions are summarized under [Current implementation](#current-implementation).
+
 1. **Commit granularity.** Should every `bd create` produce its own Dolt
    commit, or should we batch at a higher level (e.g., per-molecule, per-formula
    step)? Per-operation gives better auditability; batching reduces commit
@@ -538,7 +587,7 @@ far below the hundreds-per-second ceiling.
 
 - [Dolt Concurrency Architecture (DoltHub blog, 2026-02-18)](https://www.dolthub.com/blog/2026-02-18-dolt-concurrency/)
 - Tim Sehn email to Steve Yegge, 2026-02-21
-- `beads/internal/storage/dolt/store.go` — DoltStore, branch-per-worker init
+- `beads/internal/storage/dolt/store.go` — DoltStore and transaction/repair boundaries; branch-per-worker initialization is historical
 - `beads/internal/storage/dolt/transaction.go` — RunInTransaction
 - `beads/cmd/bd/dolt_autocommit.go` — auto-commit wrapper
 - (Historical) Orchestrator `done.go` — merge flow (removed)

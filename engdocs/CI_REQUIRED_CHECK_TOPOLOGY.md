@@ -1,11 +1,18 @@
 # Required Check Topology
 
-Status: aggregate gate jobs are implemented, and the default-branch ruleset
-requires both aggregates (see Current State). The aggregate-gate policy below remains maintainer
+Status: aggregate gate jobs are implemented, and the upstream default-branch
+ruleset requires both aggregates (see Current State). The aggregate-gate policy below remains maintainer
 context, but `.github/workflows/*.yml` and their structural tests are
 authoritative for current job membership and display names. Copied workflow
 wiring and rollout steps in this note describe the initial rollout, not the
 live topology.
+
+The upstream infrastructure, ruleset IDs, merge-queue deployment and `main`
+references below describe `gastownhall/beads`. They do not establish that
+those repository settings or private runners exist in this fork. The
+`marlon-costa-dc/beads` execution policy is [Fork Local Execution](#fork-local-execution);
+its `dc-use` integration branch and fast-forward-only `main` mirror are
+defined in [Fork operations](FORK_OPERATIONS.md).
 
 ## Problem
 
@@ -250,7 +257,7 @@ enforced there.
 
 ## Fork Local Execution
 
-Fork policy revision: 1.1 — 2026-11-28 — Marlon Costa
+Fork policy revision: 1.2 — 2026-11-28 — Marlon Costa
 <marlon.costa@datacosmos.com.br>.
 
 Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive

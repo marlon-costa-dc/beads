@@ -3,6 +3,7 @@
 | Version | Date | Author | Change |
 |---|---|---|---|
 | 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Record branch roles and the upstream mirror credential requirement. |
+| 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Distinguish mirror CI from integrated-fork evidence and identify release entrypoints. |
 
 This runbook covers `marlon-costa-dc/beads`. The fork's development and
 validation rules are in [AGENTS.md](../AGENTS.md) and
@@ -21,6 +22,37 @@ validation rules are in [AGENTS.md](../AGENTS.md) and
 The branch inventory above was checked on 2026-11-28. A future integration
 must re-read the remote heads before acting. Do not use force pushes or
 `--allow-unrelated-histories` to combine the Dolt metadata with source code.
+
+## CI evidence belongs to its tested branch
+
+The `main` mirror contains upstream workflow files exactly as fetched. Those
+files may select upstream's private Blacksmith runners or remote-execution
+services. The fork-specific runner guards and full-local lanes live on the
+integration branch; a successful sync does not copy them into the mirror.
+Do not modify `main` to repair such a CI mismatch: that would break its
+fast-forward-only mirror contract.
+
+Record the repository, head SHA, workflow run, job and conclusion for every
+validation claim. An upstream or mirror result is not evidence for the
+integrated fork, and a cancelled earlier head is not evidence for the current
+one. [Required Check Topology](CI_REQUIRED_CHECK_TOPOLOGY.md#fork-local-execution)
+defines the local lanes and the aggregate gate's treatment of failures,
+cancellations and missing results.
+
+## Release procedures
+
+[FORK.md](../FORK.md) defines the fork's `vX.Y.Z-dc.N` releases and
+[fork-release.yml](../.github/workflows/fork-release.yml) verifies that a tag
+belongs to `dc-use` before building and publishing its artifacts. The
+upstream distribution procedure in [RELEASING.md](../RELEASING.md) targets
+`gastownhall/beads`, its registries and its protected release tags; it is not
+the fork's publishing procedure.
+
+The current root Makefile has no fork-release or focused-test verb. The
+direct script commands documented for maintainers do not override the agent
+entrypoint rule in [AGENTS.md](../AGENTS.md). Record a missing canonical verb
+before attempting that operation; do not invent one or run the underlying
+publisher directly.
 
 ## Why the upstream mirror needs a dedicated App
 

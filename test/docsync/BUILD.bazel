@@ -18,8 +18,10 @@ go_test(
     # a file outside these fails under Bazel; declare the file here.
     data = [
         "//:.github/workflows/bazel.yml",
+        "//:.github/workflows/fork-release.yml",
         "//:.github/workflows/upstream-sync.yml",
         "//:.golangci.yml",
+        "//:Makefile",
         "//:beads.go",
         "//:docs/docs.json",
         "//:repo_doc_files",
