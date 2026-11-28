@@ -11,6 +11,7 @@ missing entrypoint rather than inventing a target or passing a hidden selector.
 | Version | Date | Author | Change |
 |---|---|---|---|
 | Fork review 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align execution entrypoints, local CI tiers and container guidance with the fork. |
+| Fork review 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Enforce the runtime skip census in every full-local Dolt lane. |
 
 ## Building and Testing: Bazel Is the Gate
 
@@ -639,9 +640,13 @@ failing step prints, and delete the line when you unpark the case.
 regenerates the lines of the targets in a lane's "Upload test logs" artifact,
 and `--lint` checks the file. The dolt-int job uploads no test logs when only
 the census fails (its check steps are continue-on-error), so for that lane
-copy the "delete from"/"add to" lines the step prints instead. Runs that
-execute on the runner (rbe modes cache and local) only report census
-differences; they never fail on them. A skip must not depend on process-global
+copy the "delete from"/"add to" lines the step prints instead. The upstream
+partial-local/cache paths of `bazel-doltserver` and `bazel-cmd-dolt` retain
+their report-only exception for runner-dependent differences. The fork's
+`full-local: true` execution enforces the census in every Dolt lane,
+including those two: unexpected skips and stale census entries fail the
+job. Full-local does not add exemptions to `skip_census.txt` or weaken the
+target/shard coverage check. A skip must not depend on process-global
 state left by earlier tests in the same binary: rules_go assigns tests to
 shards round-robin by index, so adding any test elsewhere in the package
 reshuffles which tests run before it, and such a skip comes and goes on

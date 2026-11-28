@@ -10,18 +10,19 @@ on:
   # explicitly (scripts/ci_merge_queue_test.go). The concurrency group
   # below keys a merge group on its own gh-readonly-queue/* ref, so queue
   # runs never cancel each other or a PR's own runs. A merge group skips
-  # the Nix job (the scope job below); the push to main that lands it (with
-  # its batch) runs it.
+  # the Nix job (the scope job below); the integration push that lands it
+  # runs it.
   merge_group:
     types: [ checks_requested ]
   # The post-merge complement: the Nix job a merge group skipped runs on
-  # every push to main, whose head is the last entry of a merge-queue batch
-  # (its tested merge-group tree, containing every entry of the batch). A
-  # red run opens the ci/main-red issue (main-ci-alert.yml).
+  # every push to main or the fork's dc-use. Upstream's queue lands the last
+  # entry's tested tree, containing every entry of the batch.
+  # main-ci-alert.yml reports red pushes in Actions and publishes the branch
+  # issue only when repository.has_issues is true.
   push:
-    branches: [ main ]
+    branches: [ main, dc-use ]
 
-# A push to main keys on its commit: no push's complement run cancels
+# An integration push keys on its commit: no push's complement run cancels
 # another's or waits behind it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
@@ -33,12 +34,12 @@ env:
 
 # The legacy Go test tiers this workflow used to run (embedded Dolt storage,
 # conformance and cmd shards; proxied-server cmd shards; server-Dolt storage
-# and full suite) are pr.yml's Bazel lanes on rbe-west now: `embedded Dolt
+# and full suite) are pr.yml's Bazel lanes now: `embedded Dolt
 # tier`, `proxied-server tier` (`dolt-race`, with the dolt-server lane, in
 # mode remote) and `server-Dolt storage tier` (bazel.yml), which pr.yml's
-# `CI Gate / Required` requires to have run remotely and passed on every
-# pull_request, fork and Dependabot PRs included (ga-96smfk.22); a merge
-# group skips these Dolt tiers and main's push run of bazel.yml runs them.
+# `CI Gate / Required` requires to have run remotely upstream, or in the
+# known fork's full-local mode, and passed. A merge group skips these Dolt
+# tiers and bazel.yml's integration push runs them.
 # What remains is the Nix packaging check, which no Bazel target can stand
 # in for: it builds the package Nix users install.
 
@@ -46,7 +47,7 @@ jobs:
   # What this event runs: the same job as pr.yml's
   # (.github/scripts/ci-scope.sh; engdocs/CI_REQUIRED_CHECK_TOPOLOGY.md,
   # "Merge Queue"). Here only its platforms switch matters: test-nix runs on
-  # pull requests and on pushes to main, not in a merge group.
+  # pull requests and integration pushes, not in a merge group.
   scope:
     name: Scope
     runs-on: ${{ github.repository == 'gastownhall/beads' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}

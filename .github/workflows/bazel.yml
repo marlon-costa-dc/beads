@@ -2177,12 +2177,13 @@ jobs:
       # As in bazel-embedded (bazel-dolt-race runs the same check over these
       # targets in mode remote). Modes cache and local execute on this
       # runner, whose docker, filesystem and git config change which tests
-      # skip, so the census only reports there; it fails the lane where the
-      # lane executes on rbe-west (modes fork-ro and fork-rw).
+      # skip, so the upstream partial-local policy only reports there.
+      # Full-local runs the required suites and enforces the census, as do
+      # modes fork-ro and fork-rw on rbe-west.
       - name: Every target and shard ran tests
         if: ${{ always() && steps.test.outcome != 'skipped' }}
         env:
-          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && 'true' || '' }}
+          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && needs.rbe.outputs.full-local != 'true' && 'true' || '' }}
         run: python3 tools/bazel/check_testcases.py --bep "$RUNNER_TEMP/bazel-bep.json" --skip-census tools/bazel/skip_census.txt ${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}
 
       - name: Upload test logs
@@ -3078,12 +3079,12 @@ jobs:
       # As in bazel-embedded: every shard of the target ran tests (the Go
       # binary shards itself over every top-level test, so together the
       # shards run each exactly once), and skipped only what the census
-      # lists: report-only in mode cache, which executes on this runner (see
-      # bazel-doltserver's step).
+      # lists: report-only in upstream's partial-local/cache execution (see
+      # bazel-doltserver's step), strict in the fork's full-local policy.
       - name: Every target and shard ran tests
         if: ${{ always() && steps.test.outcome != 'skipped' }}
         env:
-          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && 'true' || '' }}
+          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && needs.rbe.outputs.full-local != 'true' && 'true' || '' }}
         run: python3 tools/bazel/check_testcases.py --bep "$RUNNER_TEMP/bazel-bep.json" --skip-census tools/bazel/skip_census.txt ${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}
 
       - name: Upload test logs

@@ -798,7 +798,8 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 		"pr.yml":   readCIWorkflow(t, "pr.yml"),
 	}
 
-	// The fork keeps a pre-merge macOS leg as well as the post-merge gate.
+	// Main owns the upstream push suite; PR owns the fork suite on PRs and
+	// integration pushes. Their commands and workspace-binary reuse agree.
 	mainTest := workflows["main.yml"].job(t, "test")
 	assertStepRunsExactly(t, mainTest, "Build", buildCommand)
 	assertStepRunsExactly(t, mainTest, "Test", mainTestCommand)

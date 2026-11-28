@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ const (
 	mainCIAlertWorkflowName = "main-ci-alert.yml"
 	mainCIAlertScript       = ".github/scripts/main-ci-alert.sh"
 	mainCIAlertLabel        = "ci/main-red"
-	mainCIAlertIf           = "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository"
+	mainCIAlertIf           = "github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == 'main' || (github.repository == 'marlon-costa-dc/beads' && github.event.workflow_run.head_branch == 'dc-use')) && github.event.workflow_run.head_repository.full_name == github.repository"
 )
 
 // mainCIAlertTracked: the workflows whose push runs on main the alert
@@ -72,8 +71,8 @@ func TestMainCIAlertWorkflow(t *testing.T) {
 		t.Errorf("%s triggers = %v, want exactly [workflow_run]", mainCIAlertWorkflowName, got)
 	}
 	wr := doc.On.WorkflowRun
-	if !slices.Equal(wr.Workflows, mainCIAlertTracked) || !slices.Equal(wr.Types, []string{"completed"}) || !slices.Equal(wr.Branches, []string{"main"}) {
-		t.Errorf("%s workflow_run = %+v, want workflows %v, types [completed], branches [main]", mainCIAlertWorkflowName, wr, mainCIAlertTracked)
+	if !slices.Equal(wr.Workflows, mainCIAlertTracked) || !slices.Equal(wr.Types, []string{"completed"}) || !slices.Equal(wr.Branches, []string{"main", "dc-use"}) {
+		t.Errorf("%s workflow_run = %+v, want workflows %v, types [completed], branches [main dc-use]", mainCIAlertWorkflowName, wr, mainCIAlertTracked)
 	}
 	// Each tracked name is a workflow here, and it runs on push to main.
 	for _, name := range mainCIAlertTracked {
@@ -120,6 +119,8 @@ func TestMainCIAlertWorkflow(t *testing.T) {
 	}
 	wantEnv := map[string]string{
 		"GH_TOKEN":            "${{ github.token }}",
+		"HEAD_BRANCH":         "${{ github.event.workflow_run.head_branch }}",
+		"ISSUES_ENABLED":      "${{ toJSON(github.event.repository.has_issues) }}",
 		"WORKFLOW_NAME":       "${{ github.event.workflow_run.name }}",
 		"RUN_ID":              "${{ github.event.workflow_run.id }}",
 		"RUN_URL":             "${{ github.event.workflow_run.html_url }}",
@@ -155,6 +156,10 @@ func TestMainCIAlertWorkflow(t *testing.T) {
 		want bool
 	}{
 		{"push to main", map[string]string{"github.event.workflow_run.event": "push", "github.event.workflow_run.head_branch": "main", "github.event.workflow_run.head_repository.full_name": mergeQueueOwnRepo, "github.repository": mergeQueueOwnRepo}, true},
+		{"fork integration push", map[string]string{"github.event.workflow_run.event": "push", "github.event.workflow_run.head_branch": "dc-use", "github.event.workflow_run.head_repository.full_name": "marlon-costa-dc/beads", "github.repository": "marlon-costa-dc/beads"}, true},
+		{"fork mirror push", map[string]string{"github.event.workflow_run.event": "push", "github.event.workflow_run.head_branch": "main", "github.event.workflow_run.head_repository.full_name": "marlon-costa-dc/beads", "github.repository": "marlon-costa-dc/beads"}, true},
+		{"upstream dc-use is not integration", map[string]string{"github.event.workflow_run.event": "push", "github.event.workflow_run.head_branch": "dc-use", "github.event.workflow_run.head_repository.full_name": mergeQueueOwnRepo, "github.repository": mergeQueueOwnRepo}, false},
+		{"foreign integration push", map[string]string{"github.event.workflow_run.event": "push", "github.event.workflow_run.head_branch": "dc-use", "github.event.workflow_run.head_repository.full_name": "someone/beads", "github.repository": "marlon-costa-dc/beads"}, false},
 		{"fork PR from the fork's main", map[string]string{"github.event.workflow_run.event": "pull_request", "github.event.workflow_run.head_branch": "main", "github.event.workflow_run.head_repository.full_name": "someone/beads", "github.repository": mergeQueueOwnRepo}, false},
 		{"merge group", map[string]string{"github.event.workflow_run.event": "merge_group", "github.event.workflow_run.head_branch": "gh-readonly-queue/main/pr-1-abc", "github.event.workflow_run.head_repository.full_name": mergeQueueOwnRepo, "github.repository": mergeQueueOwnRepo}, false},
 		{"dispatch on main", map[string]string{"github.event.workflow_run.event": "workflow_dispatch", "github.event.workflow_run.head_branch": "main", "github.event.workflow_run.head_repository.full_name": mergeQueueOwnRepo, "github.repository": mergeQueueOwnRepo}, false},
@@ -176,7 +181,9 @@ func TestMainCIAlertWorkflow(t *testing.T) {
 // (GH_COMPARE; none set, or GH_COMPARE_FAIL, fails it), and prints a new
 // issue's URL.
 const mainCIAlertGHStub = `#!/usr/bin/env bash
+[ -s "$GITHUB_STEP_SUMMARY" ] || { echo "API before Actions report" >&2; exit 97; }
 printf '%s\n' "$*" >>"$GH_LOG"
+[ "$1 $2" != "${GH_FAIL_CALL:-}" ] || { echo "gh: forced $1 $2 failure" >&2; exit 23; }
 prev=
 for a in "$@"; do
 	case "$prev" in --body-file) { printf '=== %s\n' "$*"; cat "$a"; } >>"$GH_LOG.bodies" ;; --jq) jqexpr=$a ;; esac
@@ -185,19 +192,20 @@ done
 case "$1 $2" in
 	"issue list") jq -r "$jqexpr" <<<"$GH_ISSUES" ;;
 	"issue create") echo "https://github.com/gastownhall/beads/issues/77" ;;
-	"pr comment") [ -z "${GH_PR_COMMENT_FAIL:-}" ] || exit 1 ;;
+	"label list") printf '%s\n' "${GH_LABELS:-[]}" ;;
+	"pr comment") [ -z "${GH_PR_COMMENT_FAIL:-}" ] || { echo "gh: PR comment failed" >&2; exit 23; } ;;
 	"api "*)
 		for a in "$@"; do case "$a" in repos/*) path=$a ;; esac; done
 		case "$path" in
-			*/jobs*) [ -z "${GH_JOBS_FAIL:-}" ] || { echo "gh: jobs failed" >&2; exit 1; }; printf '%s\n' "$GH_JOBS" ;;
-			*/compare/*) [ -n "${GH_COMPARE:-}" ] && [ -z "${GH_COMPARE_FAIL:-}" ] || { echo "gh: compare failed" >&2; exit 1; }; printf '%s\n' "$GH_COMPARE" ;;
+			*/jobs*) [ -z "${GH_JOBS_FAIL:-}" ] || { echo "gh: jobs failed" >&2; exit 23; }; printf '%s\n' "$GH_JOBS" ;;
+			*/compare/*) [ -n "${GH_COMPARE:-}" ] && [ -z "${GH_COMPARE_FAIL:-}" ] || { echo "gh: compare failed" >&2; exit 23; }; printf '%s\n' "$GH_COMPARE" ;;
 			*/workflows/*/runs*)
-				[ -z "${GH_RUNS_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+				[ -z "${GH_RUNS_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 23; }
 				file=${path#*/workflows/}; file=${file%%/runs*}
 				page=1 per_page=30
 				IFS='&' read -ra params <<<"${path#*\?}"
 				for kv in "${params[@]}"; do case "$kv" in page=*) page=${kv#page=} ;; per_page=*) per_page=${kv#per_page=} ;; esac; done
-				[ "$page" != "${GH_RUNS_FAIL_PAGE:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+				[ "$page" != "${GH_RUNS_FAIL_PAGE:-}" ] || { echo "gh: HTTP 502" >&2; exit 23; }
 				runs='{"workflow_runs":[]}'
 				if [ -f "$GH_RUNS_DIR/$file.json" ]; then runs=$(cat "$GH_RUNS_DIR/$file.json"); fi
 				jq --argjson p "$page" --argjson n "$per_page" '{workflow_runs: .workflow_runs[:1000][($p - 1) * $n:$p * $n]}' <<<"$runs" ;;
@@ -230,8 +238,8 @@ func mainCIAlertCompare(t *testing.T, status string, total int, messages ...stri
 }
 
 // runMainCIAlert runs the script for one completed run with the stand-in gh
-// and returns its exit code, its output, the gh calls and the bodies.
-func runMainCIAlert(t *testing.T, env map[string]string, runs map[string][]mainCIAlertRun) (int, string, string, string) {
+// and returns its exit code, output, gh calls, published bodies and Actions report.
+func runMainCIAlert(t *testing.T, env map[string]string, runs map[string][]mainCIAlertRun) (int, string, string, string, string) {
 	t.Helper()
 	requireHostTool(t, "bash")
 	requireHostTool(t, "jq")
@@ -259,10 +267,12 @@ func runMainCIAlert(t *testing.T, env map[string]string, runs map[string][]mainC
 		}
 	}
 	log := filepath.Join(dir, "gh.log")
+	summary := filepath.Join(dir, "summary.md")
 	cmd := exec.Command("bash", filepath.Join(sourceRepoRoot(t), mainCIAlertScript))
 	cmd.Env = []string{
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GH_LOG=" + log, "GH_RUNS_DIR=" + runsDir,
 		"GITHUB_REPOSITORY=gastownhall/beads", "GH_TOKEN=token", "GH_ISSUES=[]", `GH_JOBS={"jobs":[]}`,
+		"HEAD_BRANCH=main", "ISSUES_ENABLED=true", "GITHUB_STEP_SUMMARY=" + summary,
 		"WORKFLOW_NAME=Bazel", "RUN_ID=555", "RUN_URL=https://github.com/gastownhall/beads/actions/runs/555",
 		"RUN_CREATED_AT=2026-10-24T10:00:00Z", "RUN_ATTEMPT=1", "HEAD_SHA=" + strings.Repeat("d", 40),
 		"HEAD_COMMIT_MESSAGE=fix(dolt): retry the dial (#123)\n\nbody line (#999)",
@@ -273,21 +283,25 @@ func runMainCIAlert(t *testing.T, env map[string]string, runs map[string][]mainC
 	out, err := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)
 	bodies, _ := os.ReadFile(log + ".bodies")
-	return exitCode(err), string(out), string(calls), string(bodies)
+	report, _ := os.ReadFile(summary)
+	return exitCode(err), string(out), string(calls), string(bodies), string(report)
 }
 
 // TestMainCIAlertScript: the script against the stand-in gh. A red run
 // (failure, timed_out, startup_failure) opens the ci/main-red issue, or
 // comments on the open one, with the workflow, run, head commit, candidate
 // PRs (every PR between the workflow's previous decided push run's head and
-// this one's, or the head commit's alone when that range cannot be read) and
+// this one's, or the head commit's alone when no bounded range applies) and
 // failed jobs, and comments on the candidates only when it turns the workflow
 // red and no newer push run of it is green (which makes it stale: the open
 // issue alone hears of it); a green run with the issue open says so when the
 // workflow's previous push run was red, and closes the issue once no tracked
 // workflow's latest push run on main is red or unknown; anything else, or a
 // green run with no issue open, changes nothing. Decided runs are found page
-// after page past cancelled ones, within the runs API's newest 1000.
+// after page past cancelled ones, within the runs API's newest 1000. The
+// fork never attributes PRs by subject. Actions receives every event before
+// any API; disabled Issues keeps red events red without publishing, and API
+// errors preserve failure instead of inventing metadata or delivery.
 func TestMainCIAlertScript(t *testing.T) {
 	const (
 		jobs = `{"jobs":[{"name":"dolt-race","conclusion":"failure","html_url":"https://x/job/1"},` +
@@ -340,13 +354,14 @@ func TestMainCIAlertScript(t *testing.T) {
 		return out
 	}
 	for _, c := range []struct {
-		name    string
-		env     map[string]string
-		runs    map[string][]mainCIAlertRun
-		want    []string // gh calls (prefixes of log lines)
-		notWant []string // gh calls that must not happen
-		bodyHas []string
-		bodyNot []string
+		name       string
+		env        map[string]string
+		runs       map[string][]mainCIAlertRun
+		want       []string // gh calls (prefixes of log lines)
+		notWant    []string // gh calls that must not happen
+		bodyHas    []string
+		bodyNot    []string
+		summaryHas []string
 		// outputHas: the script's own output must contain this (a warning).
 		outputHas string
 		wantCode  int
@@ -387,10 +402,12 @@ func TestMainCIAlertScript(t *testing.T) {
 			bodyHas: []string{"`release: v1.4.0`", "no PR number"},
 		},
 		{
-			name:    "red, the PR comment fails: warned, the issue stands",
-			env:     map[string]string{"CONCLUSION": "failure", "GH_PR_COMMENT_FAIL": "1"},
-			want:    []string{"issue create --repo gastownhall/beads", "pr comment 123"},
-			bodyHas: []string{"#123"},
+			name:      "red, the PR comment fails: the delivery fails, the issue stands",
+			env:       map[string]string{"CONCLUSION": "failure", "GH_PR_COMMENT_FAIL": "1"},
+			want:      []string{"issue create --repo gastownhall/beads", "pr comment 123"},
+			bodyHas:   []string{"#123"},
+			outputHas: "gh: PR comment failed",
+			wantCode:  23,
 		},
 		{
 			name:    "subject with backticks and a mention stays inert",
@@ -462,12 +479,13 @@ func TestMainCIAlertScript(t *testing.T) {
 			outputHas: "green (https://x/runs/green-2026-10-24T10:30:00Z): nothing to report",
 		},
 		{
-			name:    "red after green, the range cannot be listed: the head commit's PR",
-			env:     map[string]string{"CONCLUSION": "failure", "GH_COMPARE": batch, "GH_COMPARE_FAIL": "1"},
-			runs:    map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T09:00:00Z")}},
-			want:    []string{compareCall, "pr comment 123 "},
-			notWant: []string{"pr comment 120", "pr comment 121"},
-			bodyHas: []string{"Candidates: #123 (the head commit's alone"},
+			name:      "red after green, compare API fails: fail without partial candidates",
+			env:       map[string]string{"CONCLUSION": "failure", "GH_COMPARE": batch, "GH_COMPARE_FAIL": "1"},
+			runs:      map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T09:00:00Z")}},
+			want:      []string{compareCall},
+			notWant:   []string{"pr comment", "issue create", "issue comment"},
+			outputHas: "gh: compare failed",
+			wantCode:  23,
 		},
 		{
 			name:    "red after green, not a fast-forward: the head commit's PR",
@@ -489,7 +507,7 @@ func TestMainCIAlertScript(t *testing.T) {
 			runs:    map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T09:00:00Z")}},
 			want:    []string{"pr comment 3 ", "pr comment 12 "},
 			notWant: []string{"pr comment 1 ", "pr comment 2 "},
-			bodyHas: []string{"Candidates: #1, #2, #3, #4, #5, #6, #7, #8, #9, #10, #11, #12 (", "Notified the newest 10 of them."},
+			bodyHas: []string{"Candidates: #1, #2, #3, #4, #5, #6, #7, #8, #9, #10, #11, #12 (", "Candidate notification is limited to the newest 10 of them."},
 		},
 		{
 			name:    "red, a newer push run is red too: the range from the run before this one, notified",
@@ -499,29 +517,29 @@ func TestMainCIAlertScript(t *testing.T) {
 			bodyNot: []string{"red-2026-10-24T11"},
 		},
 		{
-			name:      "red, the runs API fails: the issue opens with the head commit's PR, notified",
+			name:      "red, the runs API fails: preserve failure and known Actions report",
 			env:       map[string]string{"CONCLUSION": "failure", "GH_RUNS_FAIL": "1", "GH_COMPARE": batch},
 			runs:      map[string][]mainCIAlertRun{"bazel.yml": {red("2026-10-24T09:00:00Z")}},
-			want:      []string{"issue create --repo gastownhall/beads", "pr comment 123 "},
-			notWant:   []string{"api repos/gastownhall/beads/compare/", "pr comment 120"},
-			bodyHas:   []string{"Candidates: #123 (the head commit's alone"},
-			outputHas: "::warning",
+			want:      []string{runsPage("bazel.yml", 1)},
+			notWant:   []string{"api repos/gastownhall/beads/compare/", "pr comment", "issue create", "issue comment"},
+			outputHas: "gh: HTTP 502",
+			wantCode:  23,
 		},
 		{
-			name:      "red, the runs API fails on page 2: the issue opens with the head commit's PR, notified",
+			name:      "red, the runs API fails on page 2: no partial candidate publication",
 			env:       map[string]string{"CONCLUSION": "failure", "GH_COMPARE": batch, "GH_RUNS_FAIL_PAGE": "2"},
 			runs:      map[string][]mainCIAlertRun{"bazel.yml": append(cancelledRuns(100), red("2026-10-24T09:00:00Z"))},
-			want:      []string{runsPage("bazel.yml", 2), "issue create --repo gastownhall/beads", "pr comment 123 "},
-			notWant:   []string{"api repos/gastownhall/beads/compare/", "pr comment 120"},
-			bodyHas:   []string{"Candidates: #123 (the head commit's alone"},
-			outputHas: "::warning::main-ci-alert.sh: could not list Bazel's push runs on main",
+			want:      []string{runsPage("bazel.yml", 2)},
+			notWant:   []string{"api repos/gastownhall/beads/compare/", "pr comment", "issue create", "issue comment"},
+			outputHas: "gh: HTTP 502",
+			wantCode:  23,
 		},
 		{
-			name:      "red, the jobs API fails: the issue still opens",
+			name:      "red, the jobs API fails: failure is preserved",
 			env:       map[string]string{"CONCLUSION": "failure", "GH_JOBS_FAIL": "1"},
-			want:      []string{"issue create --repo gastownhall/beads", "pr comment 123 "},
-			bodyHas:   []string{"Failed jobs: the run's jobs could not be listed"},
-			outputHas: "::warning",
+			notWant:   []string{"issue create", "pr comment"},
+			outputHas: "gh: jobs failed",
+			wantCode:  23,
 		},
 		{
 			name:    "red again on a re-run attempt: the issue alone, no PR comment",
@@ -611,11 +629,87 @@ func TestMainCIAlertScript(t *testing.T) {
 			runs:     withRuns(allGreen, "main.yml", append(cancelledRuns(100), green("2026-10-24T08:00:00Z"))...),
 			want:     []string{runsPage("main.yml", 2)},
 			notWant:  []string{"issue close", "issue comment"},
-			wantCode: 1,
+			wantCode: 23,
+		},
+		{
+			name:    "existing label is preserved",
+			env:     map[string]string{"CONCLUSION": "failure", "GH_LABELS": `[{"name":"ci/main-red"}]`},
+			want:    []string{"label list --repo gastownhall/beads --search ci/main-red", "issue create"},
+			notWant: []string{"label create"},
+		},
+		{
+			name:     "issue capability true does not hide an issue API failure",
+			env:      map[string]string{"CONCLUSION": "failure", "GH_FAIL_CALL": "issue list"},
+			want:     []string{"issue list"},
+			notWant:  []string{"api", "issue create", "pr comment"},
+			wantCode: 23,
+		},
+		{
+			name:       "label API failure does not hide a publication error",
+			env:        map[string]string{"CONCLUSION": "failure", "GH_FAIL_CALL": "label create"},
+			want:       []string{"label create"},
+			notWant:    []string{"issue create", "pr comment"},
+			summaryHas: []string{"**Bazel** is failure on main"},
+			wantCode:   23,
+		},
+		{
+			name:    "fork integration uses its own label and history without inferring local PRs",
+			env:     map[string]string{"CONCLUSION": "failure", "GITHUB_REPOSITORY": "marlon-costa-dc/beads", "HEAD_BRANCH": "dc-use", "GH_COMPARE": batch},
+			runs:    map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T09:00:00Z")}},
+			want:    []string{"issue list --repo marlon-costa-dc/beads --label ci/dc-use-red", "api repos/marlon-costa-dc/beads/actions/workflows/bazel.yml/runs?branch=dc-use&", "issue create --repo marlon-costa-dc/beads --title CI is red on dc-use --label ci/dc-use-red"},
+			notWant: []string{"pr comment", "api repos/marlon-costa-dc/beads/compare/"},
+			bodyHas: []string{"the fork integration branch", "Candidates: not mapped (fork history"},
+		},
+		{
+			name:    "fork mirror never maps upstream commit subjects to local PRs",
+			env:     map[string]string{"CONCLUSION": "failure", "GITHUB_REPOSITORY": "marlon-costa-dc/beads", "GH_COMPARE": batch},
+			runs:    map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T09:00:00Z")}},
+			want:    []string{"issue create --repo marlon-costa-dc/beads --title CI is red on main"},
+			notWant: []string{"pr comment", "api repos/marlon-costa-dc/beads/compare/"},
+			bodyHas: []string{"Candidates: not mapped (fork history", "does not replace dc-use integration checks"},
+			bodyNot: []string{"Candidates: #123"},
+		},
+		{
+			name:       "fork integration without Issues reports red visibly without publishing",
+			env:        map[string]string{"CONCLUSION": "failure", "GITHUB_REPOSITORY": "marlon-costa-dc/beads", "HEAD_BRANCH": "dc-use", "ISSUES_ENABLED": "false", "GH_JOBS": jobs, "GH_ISSUES": open42},
+			want:       []string{"api repos/marlon-costa-dc/beads/actions/workflows/bazel.yml/runs?branch=dc-use&"},
+			notWant:    []string{"issue", "label", "pr comment"},
+			summaryHas: []string{"**Bazel** is failure on dc-use", "- [dolt-race](https://x/job/1): failure", "no issue or PR comment was published"},
+			outputHas:  "::error::main-ci-alert.sh: Bazel is failure on dc-use",
+			wantCode:   1,
+		},
+		{
+			name:       "fork mirror without Issues preserves timed out result without local PR attribution",
+			env:        map[string]string{"CONCLUSION": "timed_out", "GITHUB_REPOSITORY": "marlon-costa-dc/beads", "ISSUES_ENABLED": "false"},
+			notWant:    []string{"issue", "label", "pr comment", "api repos/marlon-costa-dc/beads/compare/"},
+			summaryHas: []string{"**Bazel** is timed_out on main", "Candidates: not mapped (fork history"},
+			outputHas:  "::error::main-ci-alert.sh:",
+			wantCode:   1,
+		},
+		{
+			name:       "Issues disabled does not normalize a stale red event to success",
+			env:        map[string]string{"CONCLUSION": "failure", "GITHUB_REPOSITORY": "marlon-costa-dc/beads", "ISSUES_ENABLED": "false"},
+			runs:       map[string][]mainCIAlertRun{"bazel.yml": {green("2026-10-24T11:00:00Z")}},
+			notWant:    []string{"issue", "label", "pr comment"},
+			summaryHas: []string{"A newer push run of Bazel is green already"},
+			wantCode:   1,
+		},
+		{
+			name:      "Issues disabled preserves metadata API failure",
+			env:       map[string]string{"CONCLUSION": "failure", "ISSUES_ENABLED": "false", "GH_JOBS_FAIL": "1"},
+			notWant:   []string{"issue", "label", "pr comment"},
+			outputHas: "gh: jobs failed",
+			wantCode:  23,
+		},
+		{
+			name:       "green without Issues is reported without an issue API",
+			env:        map[string]string{"CONCLUSION": "success", "ISSUES_ENABLED": "false"},
+			notWant:    []string{"issue", "label", "pr comment", "api"},
+			summaryHas: []string{"**success**", "Issues enabled: false"},
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			code, out, calls, bodies := runMainCIAlert(t, c.env, c.runs)
+			code, out, calls, bodies, summary := runMainCIAlert(t, c.env, c.runs)
 			if code != c.wantCode {
 				t.Fatalf("exit %d, want %d\n%s\ncalls:\n%s", code, c.wantCode, out, calls)
 			}
@@ -640,8 +734,10 @@ func TestMainCIAlertScript(t *testing.T) {
 					t.Errorf("%q in the bodies:\n%s", not, bodies)
 				}
 			}
-			if strings.Contains(c.name, "comment fails") && !strings.Contains(out, "::warning") {
-				t.Errorf("a failed PR comment printed no warning:\n%s", out)
+			for _, want := range append([]string{"## Push CI report", "**" + c.env["CONCLUSION"] + "**", "https://github.com/gastownhall/beads/actions/runs/555", head}, c.summaryHas...) {
+				if !strings.Contains(summary, want) {
+					t.Errorf("Actions report lacks %q:\n%s", want, summary)
+				}
 			}
 			if c.outputHas != "" && !strings.Contains(out, c.outputHas) {
 				t.Errorf("output lacks %q:\n%s", c.outputHas, out)
@@ -649,22 +745,29 @@ func TestMainCIAlertScript(t *testing.T) {
 		})
 	}
 	// Env it cannot do without fails the job (a broken alert must show).
-	if code, out, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "RUN_ID": ""}, nil); code == 0 {
+	if code, out, _, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "RUN_ID": ""}, nil); code == 0 {
 		t.Errorf("RUN_ID unset: exit 0, want a failure\n%s", out)
 	}
-	if code, out, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "success", "GH_ISSUES": open42, "RUN_CREATED_AT": "yesterday"}, allGreen); code == 0 {
+	if code, out, _, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "success", "GH_ISSUES": open42, "RUN_CREATED_AT": "yesterday"}, allGreen); code == 0 {
 		t.Errorf("RUN_CREATED_AT not a timestamp: exit 0, want a failure\n%s", out)
 	}
-	if code, out, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "WORKFLOW_NAME": "Nightly"}, nil); code == 0 {
+	if code, out, _, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "WORKFLOW_NAME": "Nightly"}, nil); code == 0 {
 		t.Errorf("an untracked workflow: exit 0, want a failure\n%s", out)
 	}
 	for _, attempt := range []string{"", "0", "x", "2a", "-1"} {
-		if code, out, calls, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "RUN_ATTEMPT": attempt}, nil); code == 0 || calls != "" {
+		if code, out, calls, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "RUN_ATTEMPT": attempt}, nil); code == 0 || calls != "" {
 			t.Errorf("RUN_ATTEMPT %q: exit %d, gh calls %q; want a failure before any call\n%s", attempt, code, calls, out)
 		}
 	}
-	// The label it files under is the one the workflow and docs name.
-	if script := readPolicyFile(t, sourceRepoRoot(t), mainCIAlertScript); !regexp.MustCompile(`(?m)^label="` + regexp.QuoteMeta(mainCIAlertLabel) + `"$`).MatchString(script) {
-		t.Errorf("%s does not file under %s", mainCIAlertScript, mainCIAlertLabel)
+	for _, capability := range []string{"", "null", "TRUE", "1", `"false"`} {
+		code, out, calls, _, summary := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "ISSUES_ENABLED": capability}, nil)
+		if code == 0 || calls != "" || !strings.Contains(summary, "**failure**") {
+			t.Errorf("unknown Issues capability %q: exit %d, calls %q, summary %q; want failure and Actions report before any API\n%s", capability, code, calls, summary, out)
+		}
+	}
+	for _, branch := range []string{"", "dc-use", "release/1.4"} {
+		if code, out, calls, _, _ := runMainCIAlert(t, map[string]string{"CONCLUSION": "failure", "HEAD_BRANCH": branch}, nil); code == 0 || calls != "" {
+			t.Errorf("untracked upstream branch %q: exit %d, calls %q; want failure before any API\n%s", branch, code, calls, out)
+		}
 	}
 }

@@ -257,7 +257,7 @@ enforced there.
 
 ## Fork Local Execution
 
-Fork policy revision: 1.2 — 2026-11-28 — Marlon Costa
+Fork policy revision: 1.3 — 2026-11-28 — Marlon Costa
 <marlon.costa@datacosmos.com.br>.
 
 Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive
@@ -266,6 +266,21 @@ Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive
 GitHub-hosted runners, without upstream RBE or cache credentials. PRs
 from this fork into `gastownhall/beads` still follow upstream's RBE
 policy because their workflow repository is upstream.
+
+`PR` and `PR Risk` also trigger on pushes to `dc-use`, with the same
+platform complement their upstream `main` push runs select. `Bazel` already
+owns the Linux push tiers on both integration branches, so the `PR` push
+does not call it a second time. Package gates retain their PR/merge-group
+owner. The fork's broad macOS and Windows-small suites have one workflow
+owner: `PR`, on pull requests and integration pushes. `Main`'s native jobs
+remain restricted to upstream `main` pushes.
+
+For this exact fork, `CI Gate / Required` adds `TEST_MACOS` and
+`TEST_WINDOWS_SMALL` from the native jobs' actual `needs.*.result` values.
+They are required on PRs and pushes, without success or skipped fallbacks.
+The same platform-off merge-group scope may excuse `skipped`; failure,
+cancellation and a missing result still fail. Upstream aggregate membership,
+native test commands, selected suites and timeouts are unchanged.
 
 The base local lanes (`bazel-test`, `bazel-pure`, `bazel-release-cross`
 and `bazel-doltserver`) continue to run. Full-local also runs the five
@@ -316,6 +331,13 @@ and rejects failure, cancellation, a missing result or an unexpected skip.
 Full-local excuses no execution-mode skip. The existing merge-group
 Dolt-tier exemption still requires both the scope and the call to report
 `dolt-tiers: off`; either half alone excuses nothing.
+
+Every full-local Dolt lane enforces its runtime skip census. The
+`bazel-doltserver` and `bazel-cmd-dolt` reporter exception applies only to
+upstream partial-local/cache execution, never `full-local: true`. Unexpected
+skips and stale ledger entries remain failures, as do absent testcases and
+missing shards; enabling local execution does not authorize new skip
+allowances. See [Testing](TESTING.md#failures-skips-and-review).
 
 ## Trusted-Author Fork PRs (Bazel Farm)
 
@@ -1194,7 +1216,8 @@ Do not require these existing check names directly:
 
 - `Scope` (`pr.yml`'s and `pr-risk.yml`'s scope job; the gates require
   its result)
-- `Report main's push CI` (`main-ci-alert.yml`, push runs on `main` only)
+- `Report push CI` (`main-ci-alert.yml`, post-push reporting on `main` and
+  the known fork's `dc-use`; not a required gate)
 - `Detect CI tier`
 - `Fast checks (frozen migrations, .beads diff)` (the base-diff checks; the
   tree checks it used to run are Bazel tests, see
@@ -2136,8 +2159,17 @@ Caveats:
 ### How a red main surfaces
 
 `.github/workflows/main-ci-alert.yml` runs on `workflow_run` (completed)
-of `PR`, `PR Risk`, `Bazel` and `Main` on `main`, and acts only on this
-repository's push runs (`.github/scripts/main-ci-alert.sh`):
+of `PR`, `PR Risk`, `Bazel` and `Main` on `main` and the known fork's
+`dc-use`, and acts only on this repository's push runs
+(`.github/scripts/main-ci-alert.sh`). The report first records the event's
+repository, branch, SHA, conclusion and run URL in Actions, before any API
+request. `repository.has_issues` is passed as a JSON boolean and accepts
+only `true` or `false`; missing or malformed capability fails the alert.
+
+With Issues enabled, successful publication preserves the upstream
+delivery-job semantics: the alert may succeed while the underlying CI
+remains red. Each branch uses its own `ci/<branch>-red` issue and queries
+only its own push history. The existing upstream policy is:
 
 - A red push run (`failure`, `timed_out`, `startup_failure`) opens the one
   `ci/main-red` issue with the workflow, the run, the head SHA and subject,
@@ -2145,8 +2177,8 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   reds comment on it instead. The candidates are every PR a squash subject
   (`(#N)`) names between that workflow's previous decided push run's head
   and this run's head (the compare API, at most 100 commits; the head
-  commit's PR alone when there is no such run or the range cannot be
-  read): a batch lands as one push.
+  commit's PR alone when there is no such run or the range is not a
+  fast-forward of at most 100 commits): a batch lands as one push.
 - It comments on each candidate (at most the newest ten) only when this
   run turns the workflow red (its previous decided push run was green, or
   there is none) and is the run's first attempt. While the workflow stays
@@ -2154,9 +2186,8 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   alone. Push runs overlap (each push keys its own concurrency group) and
   can finish out of order: a red run with a newer green push run of the
   same workflow is stale and notifies nobody, and reports only on an issue
-  already open. A runs or jobs API error does not lose the issue: the
-  candidates fall back to the head commit's PR (notified), or the job list
-  to a link to the run, with a warning.
+  already open. API errors fail the alert, preserving the known event in
+  Actions rather than inventing a candidate range, job list or delivery.
 - A later green push run of the same workflow comments that it is green
   again, and the issue closes once no tracked workflow's latest decided
   push run on `main` is red. Cancelled runs (`main.yml` cancels older
@@ -2169,7 +2200,21 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   serialized (`queue: max`), so two reds finishing together open one
   issue.
 
-Fix forward or revert; the issue names the candidates.
+With Issues disabled, no issue, label or candidate-PR publication API is
+called. A red event emits an error annotation and exits nonzero, with its
+SHA/run and available failed-job details in Actions. Even an older red
+event with a newer green run remains a red report in this mode; the newer
+evidence is stated in the report. Green and cancelled/skipped events retain
+their actual conclusions in the summary without claiming overall branch
+success. API and decoding errors also fail; they are not converted into
+successful delivery. No repository setting or permission is changed.
+
+The fork's `main` mirror and `dc-use` both import upstream commits. Their
+subject numbers are not local PR identities, so neither branch uses the
+subject heuristic or publishes candidate-PR comments. They retain the
+canonical SHA/run/jobs report and issue publication when enabled. Upstream
+candidate notifications are unchanged. Fix forward or revert the affected
+integration change; the mirror itself remains fast-forward-only.
 
 ### Rolling back the fast set
 

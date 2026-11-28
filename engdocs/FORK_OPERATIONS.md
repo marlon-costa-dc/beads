@@ -4,6 +4,7 @@
 |---|---|---|---|
 | 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Record branch roles and the upstream mirror credential requirement. |
 | 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Distinguish mirror CI from integrated-fork evidence and identify release entrypoints. |
+| 1.2 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Document native post-merge owners, strict local census and capability-aware CI alerts. |
 
 This runbook covers `marlon-costa-dc/beads`. The fork's development and
 validation rules are in [AGENTS.md](../AGENTS.md) and
@@ -38,6 +39,38 @@ integrated fork, and a cancelled earlier head is not evidence for the current
 one. [Required Check Topology](CI_REQUIRED_CHECK_TOPOLOGY.md#fork-local-execution)
 defines the local lanes and the aggregate gate's treatment of failures,
 cancellations and missing results.
+
+On pushes to `dc-use`, `PR` and `PR Risk` run the platform complement,
+while `Bazel` runs the Linux tiers in its own push workflow. The `PR`
+workflow owns the fork's broad macOS and Windows-small suites both on PRs
+and after integration; `Main` keeps its native jobs upstream-only, so it
+does not duplicate these fork runs. `CI Gate / Required` explicitly reads
+`TEST_MACOS` and `TEST_WINDOWS_SMALL` in this fork. Failure, cancellation,
+missing results and unexpected skips are red; only the platform-off
+merge-group scope accepts their planned skips. Full-local Dolt lanes also
+enforce the runtime skip census and shard coverage.
+
+### Push CI alerts
+
+`main-ci-alert.yml` reads the default branch's trusted script and reports
+completed push workflows separately for `main` and `dc-use`. Every event
+writes its repository, branch, SHA, workflow conclusion and run link to
+Actions before any API request. Red reports include failed jobs when their
+API request succeeds. Repository capability is explicit:
+
+| `repository.has_issues` | Delivery and result |
+|---|---|
+| `true` | Publish or update `ci/<branch>-red`; successful delivery keeps the existing exit-zero alert behavior while the underlying CI remains red. |
+| `false` | Publish the Actions report without issue or PR-comment APIs; a red event emits an error annotation and fails the alert job. |
+| Missing, invalid, or an API error | Fail visibly; preserve the known event report and do not synthesize a successful delivery. |
+
+The alert is not a substitute for either required aggregate or the native
+push checks. A green report describes its triggering workflow, not an
+unverified claim that every workflow passed. Both fork branches import
+upstream history, so commit subject numbers never identify local PRs and
+never cause candidate-PR comments. The upstream repository retains its
+candidate notification policy. This behavior does not change repository
+features, token permissions or credentials.
 
 ## Release procedures
 

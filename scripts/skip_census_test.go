@@ -15,7 +15,7 @@ const (
 	bazelSkipCensusArg        = "--skip-census tools/bazel/skip_census.txt"
 	bazelSkipCensusReportArg  = "${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}"
 	bazelSkipCensusReportEnv  = "SKIP_CENSUS_REPORT_ONLY"
-	bazelSkipCensusReportExpr = "${{ needs.rbe.outputs.enabled != 'true' && 'true' || '' }}"
+	bazelSkipCensusReportExpr = "${{ needs.rbe.outputs.enabled != 'true' && needs.rbe.outputs.full-local != 'true' && 'true' || '' }}"
 )
 
 func TestCheckSkipCensusUnitTests(t *testing.T) {
@@ -91,13 +91,17 @@ func TestSkipCensusRunsInEveryDoltTierLane(t *testing.T) {
 			}
 			if local {
 				for _, mode := range bazelRBEModes {
-					v, err := evalGHExpr(expr, map[string]string{"needs.rbe.outputs.enabled": bazelModeEnabled(mode)})
-					want := ""
-					if !bazelRemoteModes[mode] {
-						want = "true"
-					}
-					if err != nil || v != want {
-						t.Errorf("%s: %s in mode %s = %#v (%v), want %q", name, bazelSkipCensusReportEnv, mode, v, err, want)
+					for _, fullLocal := range []string{"", "false", "true"} {
+						v, err := evalGHExpr(expr, map[string]string{
+							"needs.rbe.outputs.enabled": bazelModeEnabled(mode), "needs.rbe.outputs.full-local": fullLocal,
+						})
+						want := ""
+						if !bazelRemoteModes[mode] && fullLocal != "true" {
+							want = "true"
+						}
+						if err != nil || v != want {
+							t.Errorf("%s: %s in mode %s/full-local=%q = %#v (%v), want %q", name, bazelSkipCensusReportEnv, mode, fullLocal, v, err, want)
+						}
 					}
 				}
 			}
