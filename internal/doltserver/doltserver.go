@@ -1812,9 +1812,9 @@ func resolveCfgDir(doltDir string) (string, error) {
 // one against its own working directory, the Dolt data directory. The config
 // file is the only way to set it, because the variable is read-only from SQL
 // and sql-server has no flag for it, so a server launched with command-line
-// flags (a Dolt older than MinDoltVersionForArchiveLevelConfig) keeps Dolt's
+// flags (when its version probe cannot establish config support) keeps Dolt's
 // default. system_variables has been a config key since Dolt 1.11.1, older
-// than that minimum.
+// than MinDoltVersionForArchiveLevelConfig.
 //
 // Callers MUST only use this when SupportsArchiveLevelConfig(doltBin)
 // reports true — an older external dolt's own YAMLConfig struct may lack

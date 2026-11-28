@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -441,6 +442,125 @@ func TestCreateIssueRetryAfterFailedAutoMintKeepsPeerRow(t *testing.T) {
 	}
 	if got.Title != "peer" {
 		t.Fatalf("peer issue %s title = %q after the caller's retry, want %q", peer.ID, got.Title, "peer")
+	}
+}
+
+// TestCreateReplayReMintsUnsetIDs holds a create before its SQL commit while
+// a peer commits a different row under the ID that attempt minted. The real
+// commit-time conflict must replay the create with fresh IDs, not reinterpret
+// its rolled-back mints as caller-supplied IDs and upsert over the peer.
+func TestCreateReplayReMintsUnsetIDs(t *testing.T) {
+	store, cleanup := setupConcurrentTestStore(t)
+	defer cleanup()
+	gate := raceGatedStore(t, store)
+
+	for _, tc := range []struct {
+		name  string
+		batch bool
+		wisp  bool
+	}{
+		{name: "singular"},
+		{name: "batch", batch: true},
+		{name: "all-wisps", batch: true, wisp: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := testContext(t)
+			defer cancel()
+			newIssue := func(title string) *types.Issue {
+				return &types.Issue{Title: title, Status: types.StatusOpen, Priority: 2, IssueType: types.TypeTask, Ephemeral: tc.wisp}
+			}
+			anchor := newIssue("anchor " + tc.name)
+			anchor.ID = "test-replay-anchor-" + tc.name
+			if err := store.CreateIssue(ctx, anchor, "tester"); err != nil {
+				t.Fatalf("create anchor: %v", err)
+			}
+
+			auto := newIssue("replayed " + tc.name)
+			auto.Comments = []*types.Comment{{Author: "tester", Text: "fresh comment " + tc.name}}
+			explicit := newIssue("explicit " + tc.name)
+			explicit.ID = "test-replay-explicit-" + tc.name
+			explicitCommentID := "replay-comment-" + tc.name
+			explicit.Comments = []*types.Comment{{ID: explicitCommentID, Author: "tester", Text: "carried comment " + tc.name}}
+			if tc.batch {
+				auto.Dependencies = []*types.Dependency{{DependsOnID: anchor.ID, Type: types.DepBlocks}}
+				explicit.Dependencies = []*types.Dependency{{IssueID: explicit.ID, DependsOnID: anchor.ID, Type: types.DepBlocks}}
+			}
+			peer := newIssue("peer " + tc.name)
+			loserLabel, winnerLabel := t.Name()+"/create", t.Name()+"/peer"
+			var firstID, firstCommentID string
+			var attemptsAtHold int
+			loser, winner := runHeldRace(ctx, t, gate, loserLabel, winnerLabel,
+				func(ctx context.Context) raceOp {
+					op := raceOp{Op: "create"}
+					if tc.batch {
+						decodeRaceError(&op, store.CreateIssues(ctx, []*types.Issue{auto, explicit}, "tester"))
+					} else {
+						decodeRaceError(&op, store.CreateIssue(ctx, auto, "tester"))
+					}
+					return op
+				},
+				func(ctx context.Context) raceOp {
+					// Reached synchronizes these reads with the held attempt's
+					// completed writes, before the peer or the replay can run.
+					firstID, firstCommentID = auto.ID, auto.Comments[0].ID
+					attemptsAtHold = gate.Attempts(loserLabel)
+					peer.ID = firstID
+					op := raceOp{Op: "peer-create"}
+					if firstID == "" || firstCommentID == "" {
+						decodeRaceError(&op, errors.New("held create did not mint its issue and comment IDs"))
+						return op
+					}
+					decodeRaceError(&op, store.CreateIssue(ctx, peer, "peer"))
+					return op
+				})
+			if winner.err != nil {
+				t.Fatalf("peer create: %v", winner.err)
+			}
+			if loser.err != nil {
+				t.Fatalf("replayed create: %v", loser.err)
+			}
+			if loser.CommitKind != "Tx.Commit" || loser.Attempts != attemptsAtHold+1 {
+				t.Fatalf("create commit kind %q, attempts %d (held at %d): want SQL commit followed by exactly one replay", loser.CommitKind, loser.Attempts, attemptsAtHold)
+			}
+			if auto.ID == "" || auto.ID == firstID {
+				t.Fatalf("replayed issue ID = %q, want a fresh ID distinct from peer %q", auto.ID, firstID)
+			}
+			if auto.Comments[0].ID == "" || auto.Comments[0].ID == firstCommentID {
+				t.Fatalf("replayed comment ID = %q, want a fresh ID distinct from rolled-back %q", auto.Comments[0].ID, firstCommentID)
+			}
+			got, err := store.GetIssue(ctx, peer.ID)
+			if err != nil || got == nil || got.Title != peer.Title {
+				t.Fatalf("peer row after replay = %+v, error %v; want title %q", got, err, peer.Title)
+			}
+
+			commentTable, dependencyTable := "comments", "dependencies"
+			if tc.wisp {
+				commentTable, dependencyTable = "wisp_comments", "wisp_dependencies"
+			}
+			created := []*types.Issue{auto}
+			if tc.batch {
+				if explicit.ID != "test-replay-explicit-"+tc.name || explicit.Comments[0].ID != explicitCommentID {
+					t.Fatalf("replay changed caller-supplied IDs: issue %q, comment %q", explicit.ID, explicit.Comments[0].ID)
+				}
+				created = append(created, explicit)
+			}
+			for _, issue := range created {
+				var n int
+				//nolint:gosec // G201: table is one of the two constants above.
+				if err := store.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE id = ? AND issue_id = ? AND text = ?", commentTable), issue.Comments[0].ID, issue.ID, issue.Comments[0].Text).Scan(&n); err != nil || n != 1 {
+					t.Fatalf("comment for %s after replay: count %d, error %v", issue.ID, n, err)
+				}
+				if tc.batch {
+					if issue.Dependencies[0].IssueID != issue.ID {
+						t.Fatalf("dependency source = %q, want replayed issue %q", issue.Dependencies[0].IssueID, issue.ID)
+					}
+					//nolint:gosec // G201: table is one of the two constants above.
+					if err := store.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE issue_id = ? AND depends_on_id = ?", dependencyTable), issue.ID, anchor.ID).Scan(&n); err != nil || n != 1 {
+						t.Fatalf("dependency for %s after replay: count %d, error %v", issue.ID, n, err)
+					}
+				}
+			}
+		})
 	}
 }
 
