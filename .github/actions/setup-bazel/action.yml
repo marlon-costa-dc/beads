@@ -16,7 +16,9 @@ description: >
   rbe-fork-mint (fork-credential.sh, proving the run with a CSR artifact) and
   enables remote execution on rbe-fork; a partial set, or two of these
   together, fails. `bazel` on PATH is a wrapper that always passes the
-  generated rc.
+  generated rc. The caller saves on trusted pushes to dc-use in
+  marlon-costa-dc/beads, or main elsewhere: repository downloads only after
+  the core test succeeds, verified binaries after successful setup.
 outputs:
   remote:
     description: '"true" when remote execution is configured'
@@ -34,13 +36,14 @@ outputs:
     description: '"true" when Bazelisk and Bazel came from their own runner-cache entry'
     value: ${{ steps.bin-restore.outputs.cache-hit }}
   bin-cache-key:
-    description: The key the caller's push-to-main step saves Bazelisk and Bazel under (bazel-bin in runner.temp)
+    description: The key the caller's trusted-push step saves Bazelisk and Bazel under (bazel-bin in runner.temp)
     value: ${{ steps.bin-restore.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
-    # Keyed on what determines its content; saved only by a push to main that
-    # missed the exact key (see the caller's "Save Bazel runner cache" step).
+    # Keyed on what determines its content; saved only by a trusted push that
+    # missed the exact key and passed the core test (see the caller's
+    # "Save Bazel runner cache" step). PRs and dispatches never save it.
     # A lock change restores the previous lock's entry, which still holds most
     # of the downloads. It holds only the content-addressable repository cache,
     # which Bazel checks against each download's sha256 on every hit; the
@@ -68,7 +71,7 @@ runs:
     # download, never run. What keeps the entry trustworthy beyond those two
     # files is who writes it, as for the runner cache above (actions/cache
     # extracts an archive wherever its paths point): only the caller's
-    # push-to-main save (bin-cache-key), under an exact key on this action
+    # trusted-push save (bin-cache-key), under an exact key on this action
     # and .bazelversion, which hold the pins, with no fallback key (other
     # pins' files are no use). A download gives up on a stalled or slow
     # transfer and retries, then tries the next source: on 2026-10-19 (about

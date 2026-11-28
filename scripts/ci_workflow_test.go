@@ -1787,10 +1787,14 @@ const (
 	bazelCacheKeyPrefix = "bazel-repo-v4-${{ runner.os }}-"
 	bazelCacheKey       = bazelCacheKeyPrefix + "${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock') }}"
 	bazelCachePath      = "${{ runner.temp }}/bazel-ci-cache"
-	// Save only from a push to main that missed the exact key: the content is
-	// fixed by the key, so re-saving every push only churns the quota.
-	bazelCacheSaveIf = "${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && " +
-		"steps.bazel.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}"
+	// The default branch seeds caches that its PRs can restore. This fork's
+	// main is a separate upstream mirror, outside dc-use's cache scope.
+	bazelCacheTrustedPush = "github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || " +
+		"(github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main'))"
+	bazelCacheSaveIf = "${{ always() && " + bazelCacheTrustedPush + " && " +
+		"steps.bazel.outcome == 'success' && steps.test.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}"
+	bazelBinCacheSaveIf = "${{ always() && " + bazelCacheTrustedPush + " && " +
+		"steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}"
 )
 
 // bazel.yml's jobs: the rbe job that decides the execution mode, the
@@ -3968,7 +3972,7 @@ func TestBazelWorkflowActionsArePinned(t *testing.T) {
 				t.Errorf("%s setup-go cache = %q, want false", file, step.With["cache"])
 			}
 			if family == cacheSaveActionFamily && file != bazelWorkflowName+" "+bazelJobName {
-				t.Errorf("%s step %q saves a cache; only %s's push-to-main step may", file, step.Name, bazelJobName)
+				t.Errorf("%s step %q saves a cache; only %s's trusted-push steps may", file, step.Name, bazelJobName)
 			}
 		}
 		for _, step := range list {
@@ -3986,9 +3990,9 @@ func TestBazelWorkflowActionsArePinned(t *testing.T) {
 
 // The runner cache holds only content fixed by .bazelversion,
 // MODULE.bazel and MODULE.bazel.lock (the repository cache), so it is keyed
-// on exactly that and written only by a push to main that missed the key; it
-// never holds the generated rc or credentials. Beside it, bazel-test saves
-// setup-bazel's checked Bazelisk and Bazel binaries
+// on exactly that and written only by a trusted push that missed the key
+// and passed the core test; it never holds the generated rc or credentials.
+// Beside it, bazel-test saves setup-bazel's checked Bazelisk and Bazel binaries
 // (TestSetupBazelBinariesComeFromAVerifiedCacheEntry); nothing else saves.
 func TestBazelWorkflowCacheTopology(t *testing.T) {
 	job := readCIWorkflow(t, bazelWorkflowName).job(t, bazelJobName)
@@ -4037,6 +4041,69 @@ func TestBazelWorkflowCacheTopology(t *testing.T) {
 	}
 	if secret := writer.Env["BAZEL_CI_SECRET_DIR"]; !strings.HasPrefix(secret, "${{ runner.temp }}/") || strings.HasPrefix(secret, bazelCachePath) {
 		t.Errorf("rc writer BAZEL_CI_SECRET_DIR = %q; want a runner.temp directory outside the cached %q", secret, bazelCachePath)
+	}
+
+	binSave := job.step(t, "Save Bazelisk and Bazel")
+	for _, owner := range []struct {
+		name, repo, ref string
+		writes          bool
+	}{
+		{"fork integration", "marlon-costa-dc/beads", "refs/heads/dc-use", true},
+		{"fork mirror", "marlon-costa-dc/beads", "refs/heads/main", false},
+		{"fork feature", "marlon-costa-dc/beads", "refs/heads/feature", false},
+		{"fork tag", "marlon-costa-dc/beads", "refs/tags/dc-use", false},
+		{"upstream main", "gastownhall/beads", "refs/heads/main", true},
+		{"upstream dc-use", "gastownhall/beads", "refs/heads/dc-use", false},
+		{"other fork main", "other/beads", "refs/heads/main", true},
+		{"other fork dc-use", "other/beads", "refs/heads/dc-use", false},
+	} {
+		t.Run(owner.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, event, setup, test, repoHit, binHit string
+				repo, bin                                 bool
+			}{
+				{"miss", "push", "success", "success", "", "", true, true},
+				{"non-exact hits", "push", "success", "success", "false", "false", true, true},
+				{"exact hits", "push", "success", "success", "true", "true", false, false},
+				{"repository hit", "push", "success", "success", "true", "false", false, true},
+				{"binary hit", "push", "success", "success", "false", "true", true, false},
+				{"test failure", "push", "success", "failure", "false", "false", false, true},
+				{"test cancelled", "push", "success", "cancelled", "false", "false", false, true},
+				{"test skipped", "push", "success", "skipped", "false", "false", false, true},
+				{"test missing", "push", "success", "", "false", "false", false, true},
+				{"setup failure", "push", "failure", "success", "false", "false", false, false},
+				{"setup cancelled", "push", "cancelled", "success", "false", "false", false, false},
+				{"setup skipped", "push", "skipped", "success", "false", "false", false, false},
+				{"setup missing", "push", "", "success", "false", "false", false, false},
+				{"PR", "pull_request", "success", "success", "false", "false", false, false},
+				{"PR target", "pull_request_target", "success", "success", "false", "false", false, false},
+				{"dispatch", "workflow_dispatch", "success", "success", "false", "false", false, false},
+				{"merge group", "merge_group", "success", "success", "false", "false", false, false},
+				{"schedule", "schedule", "success", "success", "false", "false", false, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := map[string]string{
+						"github.repository":                 owner.repo,
+						"github.ref":                        owner.ref,
+						"github.event_name":                 tc.event,
+						"steps.bazel.outcome":               tc.setup,
+						"steps.test.outcome":                tc.test,
+						"steps.bazel.outputs.cache-hit":     tc.repoHit,
+						"steps.bazel.outputs.bin-cache-hit": tc.binHit,
+					}
+					// always() is true even after a failed or cancelled step.
+					for _, check := range []struct {
+						step ciWorkflowStep
+						want bool
+					}{{save, owner.writes && tc.repo}, {binSave, owner.writes && tc.bin}} {
+						expr := strings.ReplaceAll(check.step.If, "always()", "true")
+						if got := evalRRCIf(t, expr, ctx); got != check.want {
+							t.Errorf("%s runs = %t, want %t for %v", check.step.Name, got, check.want, ctx)
+						}
+					}
+				})
+			}
+		})
 	}
 }
 

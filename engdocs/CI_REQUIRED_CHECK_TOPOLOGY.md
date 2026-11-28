@@ -257,7 +257,7 @@ enforced there.
 
 ## Fork Local Execution
 
-Fork policy revision: 1.3 — 2026-11-28 — Marlon Costa
+Fork policy revision: 1.4 — 2026-11-28 — Marlon Costa
 <marlon.costa@datacosmos.com.br>.
 
 Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive
@@ -480,10 +480,13 @@ PR. It runs in the default branch's cache scope, which `push` runs on
   - The Bazel runner cache (`bazel-repo-v4-*`, restore-keys prefix). It
     holds only the content-addressable `--repository_cache`, whose hits
     Bazel re-hashes. The repo contents cache (extracted repos, never
-    re-verified) is off (`--repo_contents_cache=`).
+    re-verified) is off (`--repo_contents_cache=`). Saving the entry requires
+    the core test step to succeed; a failed fetch must not seed it.
   - Bazelisk and the Bazel binary (`bazel-bin-v1-*`, exact key on
     `setup-bazel`'s action and `.bazelversion`, written only by
-    `bazel-test` on a push to `main`). `setup-bazel` checks both files
+    `bazel-test` on a trusted push: `dc-use` in the integrated Datacosmos
+    fork, `main` elsewhere; see
+    [Fork operations](FORK_OPERATIONS.md#bazel-download-caches)). `setup-bazel` checks both files
     against their sha256 pins before installing them, replaces a file with
     other content by a download, and runs Bazel from a fresh Bazelisk home
     with `BAZELISK_SKIP_WRAPPER`. Like every `actions/cache` entry, the
