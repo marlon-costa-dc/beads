@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Datacosmos.
+# SPDX-License-Identifier: MIT
+
+name: BusyBox download diagnostics
+
+on:
+  push:
+    branches: [diagnose/busybox-ci-20261128]
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      BUSYBOX_DIAG_PATH: downloads/binaries/1.35.0-x86_64-linux-musl/busybox
+      BUSYBOX_DIAG_SHA256: 6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348
+    steps:
+      - name: Resolve official hostnames
+        run: |
+          getent ahosts busybox.net
+          getent ahosts www.busybox.net
+
+      - name: Verify download from the official hostname
+        if: ${{ always() }}
+        run: |
+          curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
+            --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
+            --output "$RUNNER_TEMP/busybox-original" \
+            "https://busybox.net/$BUSYBOX_DIAG_PATH"
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-original" | sha256sum --check
+
+      - name: Verify download from the official www alias
+        if: ${{ always() }}
+        run: |
+          curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
+            --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
+            --output "$RUNNER_TEMP/busybox-www" \
+            "https://www.busybox.net/$BUSYBOX_DIAG_PATH"
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-www" | sha256sum --check
