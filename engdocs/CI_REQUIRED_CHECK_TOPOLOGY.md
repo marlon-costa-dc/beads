@@ -250,7 +250,7 @@ enforced there.
 
 ## Fork Local Execution
 
-Fork policy revision: 1.0 — 2026-11-28 — Marlon Costa
+Fork policy revision: 1.1 — 2026-11-28 — Marlon Costa
 <marlon.costa@datacosmos.com.br>.
 
 Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive
@@ -277,6 +277,28 @@ explicit larger budgets:
 Upstream's timeouts and remote union lanes are unchanged. A timeout still
 fails the corresponding lane; the larger budget does not turn a timeout
 or incomplete run into success.
+
+Full-local `bazel-proxied` and `bazel-server-storage` append
+`--local_test_jobs=1` after the lane configs. Their shards were sized for
+four-vCPU runners: each test process has `GOMAXPROCS=4` and
+`-test.parallel=4`, and its local Dolt server also defaults to
+`GOMAXPROCS=4`. One local test action receives the runner's CPU capacity;
+all 34 proxied and 16 storage shards still run with their original internal
+concurrency, 15-minute Go timeout and 1200-second Bazel cap. Other execution
+modes retain their lane configs' scheduling.
+
+The storage sizing is supported by the profile from
+[PR run 46150317825, storage job 140995484269](https://github.com/marlon-costa-dc/beads/actions/runs/46150317825/job/140995484269)
+on head `0594a1f4a46b4dc19b084e5b285930f148df5429`
+(2026-11-28; artifact `bazel-profile-server-storage-1`, ID
+`15266729531`). During 2,655 seconds from approximately 13:39:39 to
+14:23:54 UTC, total CPU usage averaged 3.965 of four cores (99.1%), while
+system load averaged 8.57 and reached 10.57 at the 95th percentile.
+The job log and profile show four local test actions executing together;
+four storage shards exhausted their 15-minute limits. Serializing local
+actions addresses this measured CPU contention. Assertion failures still
+fail the lane and require their own diagnosis; the resource limit changes
+neither their checks nor the aggregate gate.
 
 `pr.yml` forwards the decision as `BAZEL_FULL_LOCAL`.
 `bazel-gate.sh execution` accepts it only with the consistent
