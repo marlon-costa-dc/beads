@@ -153,10 +153,14 @@ func TestDoctorExportCheckTargetsTheSelectedWorkspace(t *testing.T) {
 
 	t.Run("BEADS_DIR is not named .beads", func(t *testing.T) {
 		root := exportCheckScratch(t)
+		home := filepath.Join(root, "home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		selected := filepath.Join(root, "selected-store")
 		newFixtureWorkspace(t, selected)
 		seedExportCheckDatabase(t, selected)
-		exit, stdout, stderr := runDoctorExportCheckInProcess(t, filepath.Join(root, "home"), root, map[string]string{"BEADS_DIR": selected})
+		exit, stdout, stderr := runDoctorExportCheckInProcess(t, home, root, map[string]string{"BEADS_DIR": selected})
 		wantInspected(t, selected, exit, stdout, stderr)
 	})
 
