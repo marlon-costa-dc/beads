@@ -7,35 +7,68 @@ on:
   push:
     branches: [diagnose/busybox-ci-20261128]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     env:
       BUSYBOX_DIAG_PATH: downloads/binaries/1.35.0-x86_64-linux-musl/busybox
       BUSYBOX_DIAG_SHA256: 6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel
+        id: bazel
+        uses: ./.github/actions/setup-bazel
+
       - name: Resolve official hostnames
+        if: ${{ always() }}
         run: |
           getent ahosts busybox.net
           getent ahosts www.busybox.net
 
-      - name: Verify download from the official hostname
+      - name: Verify official hostname before Bazel
         if: ${{ always() }}
         run: |
           curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
             --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
-            --output "$RUNNER_TEMP/busybox-original" \
+            --output "$RUNNER_TEMP/busybox-original-before" \
             "https://busybox.net/$BUSYBOX_DIAG_PATH"
-          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-original" | sha256sum --check
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-original-before" | sha256sum --check
 
-      - name: Verify download from the official www alias
+      - name: Verify official www alias before Bazel
         if: ${{ always() }}
         run: |
           curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
             --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
-            --output "$RUNNER_TEMP/busybox-www" \
+            --output "$RUNNER_TEMP/busybox-www-before" \
             "https://www.busybox.net/$BUSYBOX_DIAG_PATH"
-          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-www" | sha256sum --check
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-www-before" | sha256sum --check
+
+      - name: Fetch BusyBox with Bazel
+        if: ${{ always() && steps.bazel.outcome == 'success' }}
+        timeout-minutes: 10
+        run: make ci-busybox-download
+
+      - name: Verify official hostname after Bazel
+        if: ${{ always() }}
+        run: |
+          curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
+            --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
+            --output "$RUNNER_TEMP/busybox-original-after" \
+            "https://busybox.net/$BUSYBOX_DIAG_PATH"
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-original-after" | sha256sum --check
+
+      - name: Verify official www alias after Bazel
+        if: ${{ always() }}
+        run: |
+          curl --fail --silent --show-error --retry 0 --connect-timeout 10 --max-time 30 \
+            --write-out 'http=%{http_code} remote=%{remote_ip} connect=%{time_connect} total=%{time_total}\n' \
+            --output "$RUNNER_TEMP/busybox-www-after" \
+            "https://www.busybox.net/$BUSYBOX_DIAG_PATH"
+          printf '%s  %s\n' "$BUSYBOX_DIAG_SHA256" "$RUNNER_TEMP/busybox-www-after" | sha256sum --check

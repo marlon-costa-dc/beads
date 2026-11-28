@@ -46,7 +46,7 @@ endif
 .PHONY: all build doctor-build test test-icu-path test-full-cgo test-regression test-upgrade test-cross-version test-migration corpus-regen githooks-regen bench bench-quick clean clean-test-tmp install install-force help check-up-to-date fmt fmt-check check-testing-short
 .PHONY: lint lint-changed vet
 .PHONY: check check-go test-go check-docs-go
-.PHONY: ci-pr-core ci-pr-lint ci-complexity ci-complexity-diff ci-complexity-check ci-package-mcp ci-package-npm nogo-ownership
+.PHONY: ci-pr-core ci-pr-lint ci-complexity ci-complexity-diff ci-complexity-check ci-package-mcp ci-package-npm ci-busybox-download nogo-ownership
 .PHONY: ci-pr-storage check-storage-concurrent-open ci-pr-doctor-fix
 .PHONY: api-gen api-check
 .PHONY: gen-hooks check-hooks check-pr-gates
@@ -230,6 +230,10 @@ test-full-cgo:
 
 ci-pr-core:
 	@./scripts/ci/pr-core.sh
+
+ci-busybox-download:
+	@busybox_repo_cache=$$(mktemp -d "$${RUNNER_TEMP:?RUNNER_TEMP is required}/busybox-repo-cache.XXXXXX") && \
+		$(BAZEL) fetch @busybox_static//file:file --repository_cache="$$busybox_repo_cache"
 
 # Lint and vet are nogo (//tools/nogo): go test's vet checks plus the
 # golangci-lint linters .golangci.yml enables, validated beside every Go
@@ -568,6 +572,7 @@ help:
 	@echo "  make gen-hooks   - Regenerate tracked Git hooks from the current source"
 	@echo "  make check-hooks - Verify generated hook behavior and tracked copies"
 	@echo "  make check-pr-gates - Verify PR workflow wiring and formatting script behavior"
+	@echo "  make ci-busybox-download - Fetch pinned BusyBox into a new repository cache under RUNNER_TEMP"
 	@echo "  make doctor-build - Diagnose build env (GOFLAGS/CGO/CC) for the ICU build trap"
 	@echo "  make test         - bazel test //... --config=ci (bazel.yml's test lane; BAZEL_FLAGS adds flags)"
 	@echo "  make test-go      - Plain go test via scripts/test.sh (inner loop; not what CI enforces)"
