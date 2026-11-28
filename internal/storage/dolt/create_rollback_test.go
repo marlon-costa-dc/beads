@@ -554,8 +554,8 @@ func TestCreateReplayReMintsUnsetIDs(t *testing.T) {
 					if issue.Dependencies[0].IssueID != issue.ID {
 						t.Fatalf("dependency source = %q, want replayed issue %q", issue.Dependencies[0].IssueID, issue.ID)
 					}
-					//nolint:gosec // G201: table is one of the two constants above.
-					if err := store.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE issue_id = ? AND depends_on_id = ?", dependencyTable), issue.ID, anchor.ID).Scan(&n); err != nil || n != 1 {
+					//nolint:gosec // G201: table and target expression are constants.
+					if err := store.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE issue_id = ? AND %s = ?", dependencyTable, issueops.DepTargetExpr), issue.ID, anchor.ID).Scan(&n); err != nil || n != 1 {
 						t.Fatalf("dependency for %s after replay: count %d, error %v", issue.ID, n, err)
 					}
 				}
