@@ -79,7 +79,7 @@ func deleteFenceLockName(databaseName, id string) string {
 // anything — a second racer could then acquire the lock and, under
 // repeatable-read isolation, still observe the pre-delete row because the
 // first racer's delete was not yet durable. Running GET_LOCK, the retried
-// write, and RELEASE_LOCK all on one *sql.Conn (via withRetryTxOn) is the
+// write, and RELEASE_LOCK all on one *sql.Conn (via retryWriteTxOn) is the
 // same contract schema.MigrateUpWithLock documents for migrations.
 //
 // The fence and the write share one connection even when MaxOpenConns is 1
@@ -116,7 +116,7 @@ func (s *DoltStore) commitWithDeleteFence(ctx context.Context, id string, fn fun
 	}
 	defer releaseDeleteFenceLock(conn, lockName)
 
-	return s.withRetryTxOn(ctx, conn, fn)
+	return s.retryWriteTxOn(ctx, conn, fn)
 }
 
 // releaseDeleteFenceLock releases a lock acquired by withDeleteFence from the

@@ -2303,8 +2303,8 @@ jobs:
   # remote bazel-dolt-race runs this tier (see bazel-doltserver's comment).
   bazel-proxied:
     name: proxied-server tier
-    # Remote execution, or this fork's full-local policy with the existing
-    # local_test_jobs limit and a larger timeout for sequential shard waves.
+    # Each shard uses four CPUs. The fork's four-vCPU runner runs them one
+    # at a time, preserving each shard's internal concurrency.
     # This lane is the tier's only PR run (pr-risk.yml's legacy jobs are
     # retired) and pr.yml's gate requires it to have run here and passed.
     needs: rbe
@@ -2394,15 +2394,22 @@ jobs:
       - name: bazel test //... --config=doltserver-proxied
         id: test
         timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 165 || 25 }}
+        env:
+          BAZEL_FULL_LOCAL: ${{ needs.rbe.outputs.full-local }}
         run: |
           set -o pipefail
           start=$(date +%s)
           rc=0
+          test_resources=()
+          if [ "$BAZEL_FULL_LOCAL" = "true" ]; then
+            test_resources+=(--local_test_jobs=1)
+          fi
           bazel test //... --config=doltserver-proxied ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --experimental_build_event_upload_strategy=local \
+            "${test_resources[@]}" \
             2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
           echo "bazel test --config=doltserver-proxied: exit $rc, $(( $(date +%s) - start ))s wall" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$rc"

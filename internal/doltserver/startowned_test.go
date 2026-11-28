@@ -516,12 +516,10 @@ func TestStart_RemovesStateFilesAfterFailedStart(t *testing.T) {
 	assertNoStateFiles(t, beadsDir)
 }
 
-// TestStart_DegradesToCLIFlagsWhenGeneratedConfigIsRejected: a dolt that
-// passes the version gate but strict-decodes the generated YAML config and
-// exits is relaunched once with the equivalent CLI flags, and the start
-// succeeds. A pinned port gets the relaunch too, on the same port, although
-// it has a single port attempt; the child's own verdict stays in the log.
-func TestStart_DegradesToCLIFlagsWhenGeneratedConfigIsRejected(t *testing.T) {
+// A generated config carries required settings, including secure_file_priv,
+// that CLI flags cannot express. Rejection must end startup on both movable
+// and pinned ports, leaving the child's diagnostic without a running server.
+func TestStart_RejectsInvalidGeneratedConfig(t *testing.T) {
 	for _, pinned := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pinned=%v", pinned), func(t *testing.T) {
 			beadsDir, launches := fakeStartWorkspace(t)
@@ -532,22 +530,21 @@ func TestStart_DegradesToCLIFlagsWhenGeneratedConfigIsRejected(t *testing.T) {
 			}
 
 			state, err := startForTest(t, beadsDir)
-			if err != nil {
-				t.Fatalf("Start = %v, want the CLI-flag relaunch to succeed", err)
+			if !errors.Is(err, errConfigRejected) || state != nil {
+				t.Fatalf("Start = (%+v, %v), want no server and errConfigRejected", state, err)
 			}
 			got := launchedPorts(t, launches)
-			if len(got) != 2 {
-				t.Fatalf("launches = %v, want two: the rejected config and the CLI-flag relaunch", got)
+			if len(got) != 1 {
+				t.Fatalf("launches = %v, want only the rejected config attempt", got)
 			}
-			if got[1] != fmt.Sprint(state.Port) {
-				t.Errorf("relaunch on port %s, but Start reports port %d", got[1], state.Port)
+			if pinned && got[0] != fmt.Sprint(port) {
+				t.Errorf("launches = %v, want the pinned port %d", got, port)
 			}
-			if pinned && (got[0] != fmt.Sprint(port) || got[1] != fmt.Sprint(port)) {
-				t.Errorf("launches = %v, want both on the pinned port %d", got, port)
+			if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", got[0]), time.Second); err == nil {
+				_ = conn.Close()
+				t.Errorf("rejected config left a server listening on port %s", got[0])
 			}
-			if b, _ := os.ReadFile(pidPath(beadsDir)); strings.TrimSpace(string(b)) != fmt.Sprint(state.PID) {
-				t.Errorf("PID file = %q, want the relaunched server %d", b, state.PID)
-			}
+			assertNoStateFiles(t, beadsDir)
 			logData, err := os.ReadFile(logPath(beadsDir))
 			if err != nil {
 				t.Fatal(err)

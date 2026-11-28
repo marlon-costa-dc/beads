@@ -120,6 +120,11 @@ func TestProxiedServerServeClaimNext(t *testing.T) {
 	// deterministic: however the goroutines interleave, a row won twice is a
 	// broken guarantee and a row won once is the guarantee kept.
 	t.Run("concurrent claimants never win the same row", func(t *testing.T) {
+		defer func() {
+			if t.Failed() {
+				t.Logf("bd serve stderr:\n%s", sp.stderr.String())
+			}
+		}()
 		const rows = 6
 		want := map[string]bool{}
 		for i := 0; i < rows; i++ {
