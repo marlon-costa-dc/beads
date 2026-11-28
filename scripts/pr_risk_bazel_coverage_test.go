@@ -487,6 +487,70 @@ func TestForkLocalBazelTiersAndGate(t *testing.T) {
 	}
 }
 
+func TestForkLocalProxiedTestBudget(t *testing.T) {
+	requireHostTool(t, "bash")
+	step := readCIWorkflow(t, bazelWorkflowName).job(t, bazelProxiedJobName).
+		step(t, "bazel test //... --config=doltserver-proxied")
+	for _, fullLocal := range []string{"true", "false"} {
+		for _, fresh := range []string{"", "--config=fresh"} {
+			for _, status := range []int{0, 7} {
+				t.Run(fmt.Sprintf("local=%s/fresh=%v/status=%d", fullLocal, fresh != "", status), func(t *testing.T) {
+					dir := t.TempDir()
+					argsPath := filepath.Join(dir, "args")
+					env := map[string]string{
+						"RUNNER_TEMP": dir, "GITHUB_STEP_SUMMARY": filepath.Join(dir, "summary"),
+						"BAZEL_FRESH": fresh, "BAZEL_TEST_ARGS": argsPath, "BAZEL_TEST_EXIT": strconv.Itoa(status),
+					}
+					for k, v := range step.Env {
+						env[k] = interpolateGH(t, v, map[string]string{"needs.rbe.outputs.full-local": fullLocal})
+					}
+					script := `bazel() {
+  printf '%s\n' "$@" > "$BAZEL_TEST_ARGS"
+  return "$BAZEL_TEST_EXIT"
+}
+` + step.Run
+					out, err := runRRCScript(t, dir, script, env)
+					gotStatus := 0
+					if err != nil {
+						exit, ok := err.(*exec.ExitError)
+						if !ok {
+							t.Fatalf("run test step: %v\n%s", err, out)
+						}
+						gotStatus = exit.ExitCode()
+					}
+					if gotStatus != status {
+						t.Errorf("test step exit = %d, want Bazel's %d\n%s", gotStatus, status, out)
+					}
+					data, err := os.ReadFile(argsPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					args := strings.Split(strings.TrimSpace(string(data)), "\n")
+					if len(args) < 3 || !reflect.DeepEqual(args[:3], []string{"test", "//...", "--config=doltserver-proxied"}) {
+						t.Fatalf("Bazel invocation changed the full proxied tier: %q", args)
+					}
+					if contains(args, "--config=fresh") != (fresh != "") {
+						t.Errorf("fresh config was changed: %q", args)
+					}
+					var resourceFlags []string
+					for _, arg := range args {
+						if strings.HasPrefix(arg, "--local_test_jobs") {
+							resourceFlags = append(resourceFlags, arg)
+						}
+					}
+					if fullLocal == "true" {
+						if !reflect.DeepEqual(resourceFlags, []string{"--local_test_jobs=1"}) || args[len(args)-1] != "--local_test_jobs=1" {
+							t.Errorf("local four-CPU shards must run one at a time, after every config: %q", args)
+						}
+					} else if len(resourceFlags) != 0 {
+						t.Errorf("upstream scheduling must use the lane config unchanged: %q", args)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestForkLocalProxiedPrerequisites(t *testing.T) {
 	job := readCIWorkflow(t, bazelWorkflowName).job(t, bazelProxiedJobName)
 	step := job.step(t, "Set up local proxied test dependencies")
@@ -1410,7 +1474,17 @@ var bazelRetiredLaneConfigs = map[string]string{
 
 // bazelTierTestRun: a retired lane's test step, exactly (review F4).
 func bazelTierTestRun(config string) string {
-	return strings.ReplaceAll(bazelEmbeddedTestRun, "--config=embedded", "--config="+config)
+	run := strings.ReplaceAll(bazelEmbeddedTestRun, "--config=embedded", "--config="+config)
+	if config == "doltserver-proxied" {
+		run = strings.Replace(run, "rc=0\n", `rc=0
+test_resources=()
+if [ "$BAZEL_FULL_LOCAL" = "true" ]; then
+  test_resources+=(--local_test_jobs=1)
+fi
+`, 1)
+		run = strings.Replace(run, "  2>&1 | tee", "  \"${test_resources[@]}\" \\\n  2>&1 | tee", 1)
+	}
+	return run
 }
 
 // .bazelrc's --config=doltserver-proxied and --config=doltserver-integration,

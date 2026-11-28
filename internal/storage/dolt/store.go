@@ -1364,12 +1364,7 @@ func (s *DoltStore) withReadTxLongTimeout(ctx context.Context, fn func(tx *sql.T
 // logic (verify passes, hooks, return values). See ready_claimer.ClaimNext's
 // `claimed = nil` reset for the canonical example.
 func (s *DoltStore) withRetryTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	pending, err := s.withRetryTxOn(ctx, s.db, fn)
-	if err != nil {
-		return err
-	}
-	s.settleBlockedRecheck(ctx, pending)
-	return nil
+	return s.withRetryTxOn(ctx, s.db, fn)
 }
 
 // withRetryTxOn is withRetryTx against a caller-chosen txBeginner instead of
@@ -1378,9 +1373,27 @@ func (s *DoltStore) withRetryTx(ctx context.Context, fn func(tx *sql.Tx) error) 
 // see withDeleteFence. Every retried attempt replays on that SAME connection,
 // which is required: txBeginner's one other implementer, *sql.Conn, is itself
 // the pinned session, there is no pool to hand back a different one.
-// The caller releases any pinned connection before settling the returned
-// post-commit recheck, which opens its own transaction through the pool.
-func (s *DoltStore) withRetryTxOn(ctx context.Context, beginner txBeginner, fn func(tx *sql.Tx) error) (issueops.BlockedRecheck, error) {
+func (s *DoltStore) withRetryTxOn(ctx context.Context, beginner txBeginner, fn func(tx *sql.Tx) error) error {
+	pending, err := s.retryWriteTxOn(ctx, beginner, fn)
+	if err != nil {
+		return err
+	}
+	s.settleBlockedRecheck(ctx, pending)
+	return nil
+}
+
+// retryWriteTxOn is withRetryTxOn without its tail: once fn has committed it
+// hands back the dependents fn's unblocking writes recorded instead of
+// settling them. It is for a caller that mints the write's own Dolt commit
+// after the SQL transaction (runIssueOperationTxWithMessage) and must settle
+// only after that commit. The recheck's commit stages the whole issues table,
+// so a recheck that ran first would take the write's rows into its own commit
+// and leave the write's commit, and the message that carries its provenance,
+// with nothing to stage (gastownhall/beads#7035). The caller owns the settle:
+// a pending recheck that is dropped leaves the #6716 race unrepaired.
+// A pinned-connection caller also releases its connection before settling
+// the recheck, which opens its own transaction through the pool.
+func (s *DoltStore) retryWriteTxOn(ctx context.Context, beginner txBeginner, fn func(tx *sql.Tx) error) (issueops.BlockedRecheck, error) {
 	// Keep circuit admission at the transaction retry boundary. Calling
 	// withRetry from here would multiply retries and could replay a write after
 	// an indeterminate commit.
