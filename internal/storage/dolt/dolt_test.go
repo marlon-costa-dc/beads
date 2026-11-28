@@ -3,15 +3,19 @@ package dolt
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/doltutil"
 	"github.com/steveyegge/beads/internal/testutil"
@@ -189,6 +193,57 @@ func requireCleanTables(ctx context.Context, t *testing.T, store *DoltStore, tab
 	}
 }
 
+// testBranchConnector restores the fixture branch only on new physical
+// connections. Reused sessions retain deliberate DOLT_CHECKOUT calls.
+type testBranchConnector struct {
+	driver.Connector
+	branch atomic.Value
+}
+
+func (c *testBranchConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	branch := c.branch.Load().(string)
+	if branch == "" {
+		return conn, nil
+	}
+	execer, ok := conn.(driver.ExecerContext)
+	if !ok {
+		return nil, errors.Join(errors.New("test branch connector requires driver.ExecerContext"), conn.Close())
+	}
+	if _, err := execer.ExecContext(ctx, "CALL DOLT_CHECKOUT(?)", []driver.NamedValue{{Ordinal: 1, Value: branch}}); err != nil {
+		return nil, errors.Join(fmt.Errorf("checkout test branch %q: %w", branch, err), conn.Close())
+	}
+	return conn, nil
+}
+
+func installTestBranchConnector(store *DoltStore, cfg *Config) (*testBranchConnector, error) {
+	driverCfg, err := mysql.ParseDSN(store.connStr)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mysql.NewConnector(driverCfg)
+	if err != nil {
+		return nil, err
+	}
+	c := &testBranchConnector{Connector: connector}
+	c.branch.Store("")
+	db := sql.OpenDB(c)
+	applyPoolLimits(db, cfg)
+	if store.untrackPool != nil {
+		store.untrackPool()
+		store.untrackPool = nil
+	}
+	if err := store.db.Close(); err != nil {
+		return nil, errors.Join(fmt.Errorf("close initial test pool: %w", err), db.Close())
+	}
+	store.db = db
+	store.registerPoolGauges()
+	return c, nil
+}
+
 // setupTestStore creates a test store on the shared database with branch isolation.
 // Each test gets its own branch (COW snapshot), preventing cross-test data leakage
 // without the overhead of CREATE/DROP DATABASE per test.
@@ -237,8 +292,16 @@ func setupTestStore(t *testing.T) (*DoltStore, func()) {
 		t.Fatalf("failed to create Dolt store: %v", err)
 	}
 
+	connector, err := installTestBranchConnector(store, cfg)
+	if err != nil {
+		store.Close()
+		os.RemoveAll(tmpDir)
+		t.Fatalf("failed to configure branch-isolated test pool: %v", err)
+	}
+
 	// Create an isolated branch for this test
-	_, branchCleanup := testutil.StartTestBranch(t, store.db, testSharedDB)
+	branch, branchCleanup := testutil.StartTestBranch(t, store.db, testSharedDB)
+	connector.branch.Store(branch)
 	// This second, branch-local schema init contends with every other
 	// parallel subtest's own branch-local init for the SAME GET_LOCK name:
 	// MigrateUpWithLock's named lock is scoped to the database
@@ -255,6 +318,7 @@ func setupTestStore(t *testing.T) (*DoltStore, func()) {
 	// parallel load. Use the same retrying helper production uses so a
 	// contended lock wait is retried (30s budget) instead of failing fast.
 	if _, err := initSchemaOnDBWithRetry(ctx, store.db); err != nil {
+		connector.branch.Store("")
 		branchCleanup()
 		store.Close()
 		os.RemoveAll(tmpDir)
@@ -262,6 +326,7 @@ func setupTestStore(t *testing.T) (*DoltStore, func()) {
 	}
 
 	cleanup := func() {
+		connector.branch.Store("")
 		branchCleanup()
 		store.Close()
 		os.RemoveAll(tmpDir)
