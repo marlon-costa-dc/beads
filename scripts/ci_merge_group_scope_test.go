@@ -98,7 +98,7 @@ var ciScopeGateIDs = map[string]map[string][]string{
 		"platforms": {"TEST_WINDOWS_LIVENESS", "WORKTREE_REMOVE_WINDOWS", "CHECK_DOC_FRESHNESS_PLATFORMS", "PR_PREFLIGHT_PLATFORMS", "WINDOWS_MAKE_SHELL"},
 		"linux": {"FAST_CHECKS", "CHECK_MIGRATION_HYGIENE", "CHECK_NO_BEADS_CHANGES", "CHECK_DOC_FLAGS", "PACKAGE_MCP", "PACKAGE_NPM",
 			"BAZEL", "BAZEL_TEST", "BAZEL_PURE", "BAZEL_RELEASE_CROSS", "BAZEL_EMBEDDED", "BAZEL_INTEGRATION",
-			"BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT", "BAZEL_REMOTE"},
+			"BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT", "BAZEL_EXECUTION"},
 	},
 	prRiskWorkflowName: {"platforms": {"TEST_NIX"}},
 }
@@ -413,7 +413,7 @@ type prGateSetter struct {
 }
 
 // prGateSetters: for every id pr.yml's gate reads from a job (not SCOPE,
-// BAZEL or BAZEL_REMOTE, which its run script derives), how a scenario sets
+// BAZEL or BAZEL_EXECUTION, which its run script derives), how a scenario sets
 // that job's result. A skipped Bazel lane or fast-checks step reports no
 // output. A lane that runs in neither arm of its union in this mode "runs
 // anyway" as the arm the mode would pick (the union in mode remote).
@@ -572,6 +572,96 @@ func TestCIScopePRGate(t *testing.T) {
 	}
 	if pass, log := runPRGateStep(t, step, prRun); pass || !regexp.MustCompile(`::error::BAZEL_EMBEDDED\b`).MatchString(log) {
 		t.Errorf("pull request, the call ran without the Dolt tiers: gate pass = %v, want red (the scope runs them on a PR)\n%s", pass, log)
+	}
+}
+
+// The known fork requires the two native jobs in the aggregate as well as
+// their standalone checks. Upstream keeps its existing gate membership.
+func TestForkNativePlatformsGate(t *testing.T) {
+	pr := readCIWorkflow(t, "pr.yml")
+	gate := pr.job(t, "ci-gate")
+	step := gate.step(t, "Evaluate CI gate")
+	native := map[string]string{"test-macos": "TEST_MACOS", "test-windows-small": "TEST_WINDOWS_SMALL"}
+	for job, id := range native {
+		if !contains(gate.Needs, job) || step.Env[id] != "${{ needs."+job+".result }}" || pr.job(t, job).ContinueOnError {
+			t.Errorf("native job %s must report its actual result through %s without continue-on-error", job, id)
+		}
+		if contains(strings.Fields(step.Env["CI_GATE_REQUIRED"]), id) || contains(strings.Fields(step.Env["CI_SCOPE_PLATFORMS_IDS"]), id) {
+			t.Errorf("%s must be added to the required/platform sets only for the known fork", id)
+		}
+	}
+	for _, repo := range []string{"marlon-costa-dc/beads", mergeQueueOwnRepo, "someone/beads"} {
+		for _, event := range ciScopeEvents() {
+			base, _ := prScopeScenario(t, event, ciScopeFor(t, event))
+			base.flags = maps.Clone(base.flags)
+			base.flags["GITHUB_REPOSITORY"] = repo
+			fork := repo == "marlon-costa-dc/beads"
+			if fork && !base.callSkipped {
+				base.mode, base.enabled, base.fullLocal = "local", "false", "true"
+				base.flags["GITHUB_REPOSITORY_OWNER_ID"] = "31337"
+				base.outputs = map[string]string{}
+				ctx := map[string]string{"needs.rbe.outputs.mode": base.mode, "needs.rbe.outputs.enabled": base.enabled, "needs.rbe.outputs.full-local": base.fullLocal}
+				for k, v := range base.callWith {
+					ctx["inputs."+k] = v
+				}
+				bazel := readCIWorkflow(t, bazelWorkflowName)
+				for _, lane := range slices.Concat(slices.Sorted(maps.Keys(bazelLaneGateIDs)), []string{bazelCmdDoltJobName}) {
+					if evalRRCIf(t, bazel.job(t, lane).If, ctx) {
+						base.outputs[lane] = "success"
+					}
+				}
+			}
+			for job, id := range native {
+				for _, result := range []string{"success", "failure", "cancelled", "skipped", ""} {
+					sc := base
+					sc.results = maps.Clone(base.results)
+					sc.results[job] = result
+					pass, log := runPRGateStep(t, step, sc)
+					wantPass := !fork || result == "success" || (event == "merge_group" && result == "skipped")
+					if pass != wantPass || (!wantPass && !strings.Contains(log, "::error::"+id)) {
+						t.Errorf("%s %s %s=%q: gate pass=%v, want %v\n%s", repo, event, job, result, pass, wantPass, log)
+					}
+					if fork && result == "success" && !strings.Contains(log, "ok: "+id+"=success") {
+						t.Errorf("%s %s: successful native result is absent from the fork gate\n%s", event, job, log)
+					}
+					if !fork && strings.Contains(log, id+"=") {
+						t.Errorf("%s %s: fork-only native membership leaked to another repository\n%s", repo, event, log)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestForkNativePlatformsHaveOneOwnerPerEvent(t *testing.T) {
+	pr, main := readCIWorkflow(t, "pr.yml"), readCIWorkflow(t, "main.yml")
+	for prJob, mainJob := range map[string]string{"test-macos": "test", "test-windows-small": "test-windows"} {
+		mainGuard := main.job(t, mainJob).If
+		if mainGuard != "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'gastownhall/beads'" {
+			t.Errorf("main.yml/%s must remain an upstream main-push owner: %q", mainJob, mainGuard)
+		}
+		if !evalRRCIf(t, mainGuard, map[string]string{"github.event_name": "push", "github.ref": "refs/heads/main", "github.repository": mergeQueueOwnRepo}) {
+			t.Errorf("main.yml/%s lost its upstream owner", mainJob)
+		}
+		for _, event := range ciScopeEvents() {
+			ctx := ciScopeCtx(ciScopeFor(t, event))
+			ctx["github.event_name"], ctx["github.repository"] = event, "marlon-costa-dc/beads"
+			ctx["github.ref"] = map[string]string{"pull_request": "refs/pull/79/merge", "merge_group": "refs/heads/gh-readonly-queue/dc-use/pr-79", "push": "refs/heads/dc-use"}[event]
+			owners := []string{}
+			if evalRRCIf(t, pr.job(t, prJob).If, ctx) {
+				owners = append(owners, "pr.yml/"+prJob)
+			}
+			if evalRRCIf(t, mainGuard, ctx) {
+				owners = append(owners, "main.yml/"+mainJob)
+			}
+			want := []string{"pr.yml/" + prJob}
+			if event == "merge_group" {
+				want = []string{}
+			}
+			if !slices.Equal(owners, want) {
+				t.Errorf("fork %s %s owners=%v, want %v", event, prJob, owners, want)
+			}
+		}
 	}
 }
 
@@ -775,20 +865,20 @@ func TestBazelGateDoltTiersCrossCheck(t *testing.T) {
 		aggregate, remote         string
 	}{
 		{"call never started", "skipped", "", "", "skipped", "skipped"},
-		{"rbe job failed", "failure", "", "", "invalid-rbe-mode:/", "not-run-remotely"},
-		{"call cancelled before the decision", "cancelled", "", "", "invalid-rbe-mode:/", "not-run-remotely"},
+		{"rbe job failed", "failure", "", "", "invalid-rbe-mode:/", "incomplete-execution"},
+		{"call cancelled before the decision", "cancelled", "", "", "invalid-rbe-mode:/", "incomplete-execution"},
 		{"remote", "success", "remote", "true", "success", "success"},
 		{"fork-ro", "success", "fork-ro", "true", "success", "success"},
-		{"cache", "success", "cache", "false", "success", "not-run-remotely"},
-		{"skip", "success", "skip", "false", "success", "not-run-remotely"},
-		{"inconsistent", "success", "remote", "false", "invalid-rbe-mode:remote/false", "not-run-remotely"},
+		{"cache", "success", "cache", "false", "success", "incomplete-execution"},
+		{"skip", "success", "skip", "false", "success", "incomplete-execution"},
+		{"inconsistent", "success", "remote", "false", "invalid-rbe-mode:remote/false", "incomplete-execution"},
 		{"skipped with a mode", "skipped", "remote", "true", "skipped", "success"},
 	} {
 		env := map[string]string{"BAZEL_CALL": c.call, "BAZEL_RBE_MODE": c.mode, "BAZEL_RBE_ENABLED": c.enabled}
 		if got := run("aggregate", env); got != c.aggregate {
 			t.Errorf("%s: aggregate %q, want %q", c.name, got, c.aggregate)
 		}
-		if got := run("remote", env); got != c.remote {
+		if got := run("execution", env); got != c.remote {
 			t.Errorf("%s: remote %q, want %q", c.name, got, c.remote)
 		}
 		if c.name == "call never started" {
@@ -1146,10 +1236,9 @@ func TestCIScopeExcusedIDsRedTheirPushRun(t *testing.T) {
 	}
 }
 
-// TestCIScopeWorkflowsRunOnPushToMain: both workflows add exactly a push to
-// main to their pull_request and merge_group triggers (the complement runs
-// there), with no path filter.
-func TestCIScopeWorkflowsRunOnPushToMain(t *testing.T) {
+// The post-merge complement runs on upstream main and the fork's dc-use,
+// without a path filter. Bazel's own push run supplies its Linux lanes.
+func TestCIScopeWorkflowsRunOnPushToIntegrationBranches(t *testing.T) {
 	for name := range ciScopeJobSwitch {
 		var doc struct {
 			On map[string]yaml.Node `yaml:"on"`
@@ -1161,8 +1250,36 @@ func TestCIScopeWorkflowsRunOnPushToMain(t *testing.T) {
 			t.Errorf("%s triggers = %v, want merge_group, pull_request and push", name, got)
 		}
 		var push map[string]any
-		if node, ok := doc.On["push"]; !ok || node.Decode(&push) != nil || !reflect.DeepEqual(push, map[string]any{"branches": []any{"main"}}) {
-			t.Errorf("%s push trigger = %v, want exactly branches: [main]", name, push)
+		if node, ok := doc.On["push"]; !ok || node.Decode(&push) != nil || !reflect.DeepEqual(push, map[string]any{"branches": []any{"main", "dc-use"}}) {
+			t.Errorf("%s push trigger = %v, want exactly branches: [main, dc-use]", name, push)
+		}
+	}
+	for _, c := range []struct{ repo, branch string }{
+		{mergeQueueOwnRepo, "main"}, {"marlon-costa-dc/beads", "dc-use"},
+	} {
+		_, scope, err := runCIScope(t, map[string]string{
+			"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": c.repo, "GITHUB_REF": "refs/heads/" + c.branch,
+		}, "decide")
+		if err != nil || !reflect.DeepEqual(scope, ciScopeRows["push"]) {
+			t.Fatalf("%s/%s push scope = %v (%v), want %v", c.repo, c.branch, scope, err, ciScopeRows["push"])
+		}
+		for name, switches := range ciScopeJobSwitch {
+			workflow := readCIWorkflow(t, name)
+			for job, sw := range switches {
+				if got, want := evalRRCIf(t, workflow.job(t, job).If, ciScopeCtx(scope)), sw == "platforms"; got != want {
+					t.Errorf("%s/%s push: %s/%s runs=%v, want %v", c.repo, c.branch, name, job, got, want)
+				}
+			}
+		}
+	}
+	ctx := map[string]string{"needs.rbe.outputs.mode": "local", "needs.rbe.outputs.enabled": "false", "needs.rbe.outputs.full-local": "true"}
+	workflow := readCIWorkflow(t, bazelWorkflowName)
+	for _, lane := range slices.Concat(slices.Sorted(maps.Keys(bazelLaneGateIDs)), []string{bazelCmdDoltJobName}) {
+		// Package gates retain their PR/merge-group owner; the standalone
+		// push runs every Linux Bazel tier without duplicating those jobs.
+		want := lane != bazelPackageMCPJobName && lane != bazelPackageNPMJobName
+		if got := evalRRCIf(t, workflow.job(t, lane).If, ctx); got != want {
+			t.Errorf("fork's own Bazel push run: %s runs=%v, want %v", lane, got, want)
 		}
 	}
 }

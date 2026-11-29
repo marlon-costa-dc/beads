@@ -8,8 +8,9 @@
 # PRs and merge groups run it through pr.yml's `bazel` job (workflow_call).
 # The legacy go test jobs these lanes mirrored are retired (ga-96smfk.22),
 # so pr.yml's ci-gate requires the lanes to have run remotely on rbe-west
-# and passed on every pull_request and merge group (BAZEL_REMOTE): modes
-# skip, local and cache are red there (scripts/pr_risk_bazel_coverage_test.go).
+# and passed on every pull_request and merge group (BAZEL_EXECUTION). This
+# fork instead runs the same required tiers with full-local=true; partial
+# local, cache and skip execution remain red.
 # A merge group runs every lane but the Dolt tiers: pr.yml's scope passes
 # dolt-tiers "off" there, which skips bazel-embedded, bazel-dolt-race and
 # bazel-dolt-int (and their members outside mode remote), and the call
@@ -113,7 +114,9 @@
 #     (ubuntu-latest, or ubuntu-24.04 in the lanes that read the remote repo
 #     contents cache in mode cache), slower but the same results, for every
 #     job but the remote-only ones (bazel-embedded, bazel-proxied,
-#     bazel-server-storage) and bazel-integration, which are skipped. These
+#     bazel-server-storage), integration and cmd-dolt, which are skipped
+#     unless full-local=true for marlon-costa-dc/beads. That fork runs every
+#     required tier locally with explicit larger timeouts. These
 #     runs have no secrets and would otherwise read rbe-cache (mode cache)
 #     from GitHub-hosted runners, which it refuses (and, for a fork
 #     repository's own CI, on every push and PR within the fork, at the
@@ -207,8 +210,9 @@
 # Runner cache: one entry per (.bazelversion, MODULE.bazel, MODULE.bazel.lock)
 # triple, about 1 GB (Bazel's content-addressable --repository_cache, re-hashed on every
 # hit; never the Bazel binary or the repo contents cache), written
-# only by a push to main that missed it. No --disk_cache: remote runs use the
-# remote cache, and local runs would need about 7 GB more.
+# only after a successful core test on a trusted push that missed it: dc-use
+# in marlon-costa-dc/beads, main elsewhere. No --disk_cache: remote runs use
+# the remote cache, and local runs would need about 7 GB more.
 #
 # Workflow-file changes suppress pull_request runs under the org approval
 # policy (merge_group runs are not suppressed: they run the queued copy);
@@ -377,8 +381,11 @@ on:
       rbe-enabled:
         description: "'true' when the lanes executed remotely on rbe-west, else 'false'"
         value: ${{ jobs.rbe.outputs.enabled }}
+      full-local:
+        description: "true when this fork runs every required Bazel tier on GitHub-hosted runners"
+        value: ${{ jobs.rbe.outputs.full-local }}
       rbe-mode:
-        description: "remote, fork-ro or fork-rw (every lane runs remotely), cache (no remote-only jobs but integration), local (no remote-only jobs), or skip (no jobs): the rbe job's decision"
+        description: "remote, fork-ro or fork-rw (remote tiers), cache (partial local tiers with cache), local (all required tiers only with full-local), or skip: the rbe job's decision"
         value: ${{ jobs.rbe.outputs.mode }}
       bazel-test:
         description: "bazel-test's job.status"
@@ -426,8 +433,8 @@ on:
         description: "rbe-prewarm's job.status (advisory: continue-on-error, never gates or blocks a lane)"
         value: ${{ jobs.rbe-prewarm.outputs.result }}
 
-# Main runs always finish (they may save the runner cache) and each push to
-# main gets its own group (its commit): the push run is the Dolt tiers' first
+# Push runs always finish (they may save the runner cache) and each push
+# gets its own group (its commit): the push run is the Dolt tiers' first
 # run on that tree (a merge group skips them), so a later push must neither
 # cancel it nor displace it while it waits (GitHub cancels a group's pending
 # run when a newer one queues). PR runs (called from pr.yml or
@@ -471,7 +478,7 @@ jobs:
   # it, so they all skip and pr.yml's gate is red within a minute, with the
   # diff and the pin to commit in this job's summary. A fallback to mode
   # local would not keep the PR green (pr.yml's ci-gate requires a remote
-  # run, BAZEL_REMOTE) and would only make it slower, so fail fast. gascity
+  # run, BAZEL_EXECUTION) and would only make it slower, so fail fast. gascity
   # unreachable (exit 2: unknown) warns and proceeds: GitHub's availability
   # never blocks a PR. gascity's grace window: a re-pin gascity can roll back
   # (a Go release) publishes a record (worker-env-grace.txt on gascity's
@@ -504,6 +511,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       enabled: ${{ steps.decide.outputs.enabled }}
+      full-local: ${{ steps.decide.outputs.full-local }}
       mode: ${{ steps.decide.outputs.mode }}
       tier: ${{ steps.decide.outputs.tier }}
       rrc: ${{ steps.rrc.outputs.rrc }}
@@ -557,8 +565,13 @@ jobs:
           # budget shut it on 2026-10-19, largely on fork CI runs). It never
           # asks the mint either.
           tier=
+          full_local=false
           if [ "$FORK_REPO" = true ]; then
             mode=local
+            # This fork owns the cost of running every required tier locally.
+            if [ "$GITHUB_REPOSITORY" = marlon-costa-dc/beads ]; then
+              full_local=true
+            fi
           elif [ "$RBE_INPUT_OFF" = true ]; then
             mode=local
           elif [ "$RBE_INPUT_CACHE" = true ]; then
@@ -592,9 +605,13 @@ jobs:
           {
             echo "mode=$mode"
             echo "enabled=$enabled"
+            echo "full-local=$full_local"
             echo "tier=$tier"
           } >> "$GITHUB_OUTPUT"
           echo "Bazel execution mode: **$mode** (RBE_WEST_WORKERS on: $RBE_VAR_ON, rbe=off: $RBE_INPUT_OFF, rbe=cache: $RBE_INPUT_CACHE, fork: $FORK, fork repository: $FORK_REPO, dependabot: $DEPENDABOT, fork farm: $FORK_FARM, executor secret: $HAS_EXECUTOR)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$full_local" = true ]; then
+            echo "All required Bazel tiers run locally; no upstream RBE or cache credentials are used." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$FORK_REPO" = true ]; then
             echo "Fork repository's own CI ($GITHUB_REPOSITORY): local, no rbe-cache" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
@@ -1104,22 +1121,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Only a push to main that missed the exact key writes the runner cache.
-      # Its content (--repository_cache only, never the rc or credentials) is
-      # fixed by .bazelversion, MODULE.bazel and MODULE.bazel.lock, so one
-      # entry per triple is enough and later pushes do not churn the quota.
+      # Only a trusted push that missed the exact key writes the runner cache:
+      # dc-use in this fork, main elsewhere. Require the core test to succeed;
+      # saving after a failed fetch would preserve an incomplete immutable entry.
+      # The key covers .bazelversion, MODULE.bazel and MODULE.bazel.lock;
+      # the entry holds --repository_cache only, never the rc or credentials.
       - name: Save Bazel runner cache
-        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bazel.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || (github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main')) && steps.bazel.outcome == 'success' && steps.test.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-ci-cache
           key: bazel-repo-v4-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock') }}
       # Bazelisk and the Bazel binary, which setup-bazel checked against their
       # pins before running them, under the key it restored (its "Restore
-      # Bazelisk and Bazel"): written only here, by a push to main that
-      # missed it, so the other lanes download neither.
+      # Bazelisk and Bazel"): written only here by the same trusted push on
+      # a miss. Setup validates these files independently of the test result.
       - name: Save Bazelisk and Bazel
-        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || (github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main')) && steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-bin
@@ -1575,17 +1593,19 @@ jobs:
   # does not (same race configuration, shared through the remote cache).
   bazel-embedded:
     name: embedded Dolt tier
-    # Remote execution only: skipped unless the rbe job chose remote,
-    # fork-ro or fork-rw (enabled; not in modes cache, local or skip).
-    # Locally the tier is 72 race test
+    # Remote execution, or this fork's full-local policy with enough time
+    # for sequential shard waves. Other local, cache and skip calls omit it.
+    # An earlier local layout had 72 race test
     # processes (50 cmd/bd shards + 20 embeddeddolt storage shards + 2
     # conformance partitions; ~24k test-seconds measured locally -- see
     # scripts/ci/embedded_cmd_test_durations.json and
     # scripts/ci/embedded_storage_test_durations.json -- up from an earlier,
     # smaller test surface's ~7-10k estimate) on one runner, several hours
-    # per run on the pool whose job cap this track exists to relieve, and it
-    # proved nothing pr-risk.yml's embedded jobs (which ran for forks before
-    # #7353 retired them) did not.
+    # per run on the pool whose job cap this track exists to relieve. That
+    # layout duplicated pr-risk.yml's embedded jobs, which ran for forks
+    # before #7353 retired them. Those historical measurements are not the
+    # current shard counts or full-local wall time; the current cmd/storage
+    # partitioning is described below.
     #
     # Shard counts: storage (40): its tests are serial, so a shard's wall
     # time is the sum of its tests, and CI shards run ~1.3-1.6x the rbe-west
@@ -1609,12 +1629,13 @@ jobs:
     # other shard, farm capacity permitting.
     # This lane is the tier's only PR run (pr-risk.yml's legacy jobs are
     # retired) and pr.yml's gate requires it to have run here and passed.
-    # The runs-on expression is the shared one: Blacksmith in modes remote
-    # and cache, GitHub-hosted in the fork modes (a client only).
+    # The runs-on expression uses Blacksmith in modes remote and cache.
+    # Full-local runs the tests on its GitHub-hosted runner.
     needs: rbe
-    runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    if: ${{ needs.rbe.outputs.enabled == 'true' && inputs.dolt-tiers != 'off' }}
-    timeout-minutes: 60
+    runs-on: ${{ needs.rbe.outputs.full-local == 'true' && 'ubuntu-24.04' || (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') && inputs.dolt-tiers != 'off' }}
+    # Local tiers keep the same tests and need a larger CPU-bound budget.
+    timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 300 || 60 }}
     outputs:
       result: ${{ steps.result.outputs.result }}
     steps:
@@ -1666,7 +1687,7 @@ jobs:
       # --build_event_json_file is a command option, so it goes after `test`.
       - name: bazel test //... --config=embedded
         id: test
-        timeout-minutes: 50
+        timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 270 || 50 }}
         run: |
           set -o pipefail
           start=$(date +%s)
@@ -1857,18 +1878,19 @@ jobs:
     # Remote (modes remote, fork-ro, fork-rw), or local with the read-only
     # cache (mode cache: rbe=cache dispatches), which serves every action
     # trusted CI already ran, so only what changed builds and tests on the
-    # Blacksmith runner. Never plain local (rbe=off; fork and Dependabot PRs
-    # while rbe-fork is closed): the tagged race build of //... plus 14
-    # jobs' worth of tests on one runner, cold.
+    # Blacksmith runner. This fork's full-local policy also runs the tagged
+    # race build and all tests on one GitHub-hosted runner, with a larger
+    # timeout for the cold build; other plain-local calls still skip it.
     # A caller may turn it off with integration: "off"; pr.yml and
     # bazel-farm.yml pass "on".
     needs: rbe
     runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' }}
+    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' }}
     # F5 S2 Variant A added the "Nogo: integration library files" step after
     # `test`; +5 over the previous 85 keeps it headroom without exceeding
     # TestBazelIntegrationJob's test-step-timeout+15 ceiling (75+15=90).
-    timeout-minutes: 90
+    # Local tiers keep the same tests and need a larger CPU-bound budget.
+    timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 180 || 90 }}
     outputs:
       result: ${{ steps.result.outputs.result }}
     steps:
@@ -1921,7 +1943,7 @@ jobs:
       # had finished).
       - name: bazel test //... --config=integration
         id: test
-        timeout-minutes: 75
+        timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 165 || 75 }}
         env:
           EXCLUDE_TARGETS: ${{ inputs.cmd-dolt-required == true && '-//cmd/bd:bd_test' || '' }}
         run: |
@@ -2159,12 +2181,13 @@ jobs:
       # As in bazel-embedded (bazel-dolt-race runs the same check over these
       # targets in mode remote). Modes cache and local execute on this
       # runner, whose docker, filesystem and git config change which tests
-      # skip, so the census only reports there; it fails the lane where the
-      # lane executes on rbe-west (modes fork-ro and fork-rw).
+      # skip, so the upstream partial-local policy only reports there.
+      # Full-local runs the required suites and enforces the census, as do
+      # modes fork-ro and fork-rw on rbe-west.
       - name: Every target and shard ran tests
         if: ${{ always() && steps.test.outcome != 'skipped' }}
         env:
-          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && 'true' || '' }}
+          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && needs.rbe.outputs.full-local != 'true' && 'true' || '' }}
         run: python3 tools/bazel/check_testcases.py --bep "$RUNNER_TEMP/bazel-bep.json" --skip-census tools/bazel/skip_census.txt ${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}
 
       - name: Upload test logs
@@ -2285,15 +2308,15 @@ jobs:
   # remote bazel-dolt-race runs this tier (see bazel-doltserver's comment).
   bazel-proxied:
     name: proxied-server tier
-    # Remote execution only, like bazel-embedded: 30 concurrent shards, each
-    # running its own dolt sql-server busy on ~4 cores, do not fit a
-    # GitHub-hosted runner regardless of any single shard's wall time.
+    # Each shard uses four CPUs. The fork's four-vCPU runner runs them one
+    # at a time, preserving each shard's internal concurrency.
     # This lane is the tier's only PR run (pr-risk.yml's legacy jobs are
     # retired) and pr.yml's gate requires it to have run here and passed.
     needs: rbe
-    runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    if: ${{ needs.rbe.outputs.enabled == 'true' && needs.rbe.outputs.mode != 'remote' && inputs.dolt-tiers != 'off' }}
-    timeout-minutes: 30
+    runs-on: ${{ needs.rbe.outputs.full-local == 'true' && 'ubuntu-24.04' || (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') && needs.rbe.outputs.mode != 'remote' && inputs.dolt-tiers != 'off' }}
+    # Local tiers keep the same tests and need a larger CPU-bound budget.
+    timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 180 || 30 }}
     outputs:
       result: ${{ steps.result.outputs.result }}
     steps:
@@ -2305,6 +2328,26 @@ jobs:
           ref: ${{ inputs.checkout-sha }}
           persist-credentials: false
           allow-unsafe-pr-checkout: ${{ inputs.fork-farm == 'authorized' && github.event_name == 'pull_request_target' }}
+
+      # The same endpoint bridges and offline namespace used on rbe-west.
+      # Ubuntu's documented per-program profile keeps userns available to
+      # unshare without disabling AppArmor's system-wide restriction.
+      - name: Set up local proxied test dependencies
+        if: ${{ needs.rbe.outputs.full-local == 'true' }}
+        timeout-minutes: 10
+        run: |
+          sudo timeout 120 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo timeout 300 apt-get install --no-install-recommends -y socat apparmor
+          command -v socat
+          sudo tee /etc/apparmor.d/beads-ci-unshare >/dev/null <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser -r /etc/apparmor.d/beads-ci-unshare
+          unshare --user --map-root-user --net -- ip link set lo up
 
       # The remote repo contents cache, read-only, as in bazel-test.
       - name: Remote repo contents cache (read)
@@ -2355,16 +2398,23 @@ jobs:
       # assuming a hang.
       - name: bazel test //... --config=doltserver-proxied
         id: test
-        timeout-minutes: 25
+        timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 165 || 25 }}
+        env:
+          BAZEL_FULL_LOCAL: ${{ needs.rbe.outputs.full-local }}
         run: |
           set -o pipefail
           start=$(date +%s)
           rc=0
+          test_resources=()
+          if [ "$BAZEL_FULL_LOCAL" = "true" ]; then
+            test_resources+=(--local_test_jobs=1)
+          fi
           bazel test //... --config=doltserver-proxied ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --experimental_build_event_upload_strategy=local \
+            "${test_resources[@]}" \
             2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
           echo "bazel test --config=doltserver-proxied: exit $rc, $(( $(date +%s) - start ))s wall" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -2729,15 +2779,17 @@ jobs:
   # max: this job runs there as before.
   bazel-server-storage:
     name: server-Dolt storage tier
-    # Remote execution only, like bazel-integration: locally the tagged race
-    # build of //... alone is most of the timeout. Plus mode remote
-    # (bazel-dolt-int's).
+    # Remote execution, or this fork's full-local policy with a larger
+    # cold-build budget. Mode remote uses bazel-dolt-int instead.
+    # Each shard is sized for four CPUs; full-local gives one test action
+    # the runner instead of sharing its four CPUs among four shards.
     # This lane is the tier's only PR run (pr-risk.yml's legacy jobs are
     # retired) and pr.yml's gate requires it to have run here and passed.
     needs: rbe
-    runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    if: ${{ needs.rbe.outputs.enabled == 'true' && needs.rbe.outputs.mode != 'remote' && inputs.integration != 'off' && inputs.dolt-tiers != 'off' }}
-    timeout-minutes: 30
+    runs-on: ${{ needs.rbe.outputs.full-local == 'true' && 'ubuntu-24.04' || (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') && needs.rbe.outputs.mode != 'remote' && inputs.integration != 'off' && inputs.dolt-tiers != 'off' }}
+    # Local tiers keep the same tests and need a larger CPU-bound budget.
+    timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 180 || 30 }}
     outputs:
       result: ${{ steps.result.outputs.result }}
     steps:
@@ -2790,16 +2842,23 @@ jobs:
       # timeout is 15m per shard, 1200s Bazel cap), plus a compile.
       - name: bazel test //... --config=doltserver-integration
         id: test
-        timeout-minutes: 25
+        timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 165 || 25 }}
+        env:
+          BAZEL_FULL_LOCAL: ${{ needs.rbe.outputs.full-local }}
         run: |
           set -o pipefail
           start=$(date +%s)
           rc=0
+          test_resources=()
+          if [ "$BAZEL_FULL_LOCAL" = "true" ]; then
+            test_resources+=(--local_test_jobs=1)
+          fi
           bazel test //... --config=doltserver-integration ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --experimental_build_event_upload_strategy=local \
+            "${test_resources[@]}" \
             2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
           echo "bazel test --config=doltserver-integration: exit $rc, $(( $(date +%s) - start ))s wall" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -2940,9 +2999,8 @@ jobs:
   # --config=integration's build flags, so it shares bazel-integration's
   # compile through the remote cache. Runs exactly where bazel-integration runs (the same if):
   # remotely (modes remote, fork-ro, fork-rw), or locally with the
-  # read-only cache (mode cache: rbe=cache dispatches), never plain local
-  # (rbe=off; fork and Dependabot PRs while rbe-fork is closed), and not
-  # when a caller passes integration: "off".
+  # read-only cache (mode cache: rbe=cache dispatches), or this fork's
+  # full-local policy. Other plain-local calls and integration: "off" skip it.
   # Advisory: job-level continue-on-error keeps a failure out of this
   # call's aggregate result (BAZEL), and pr.yml's ci-gate requires the
   # lane's own result (BAZEL_CMD_DOLT) only while pr.yml's committed
@@ -2957,8 +3015,9 @@ jobs:
     # comment above.
     needs: rbe
     runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' && needs.rbe.outputs.mode != 'remote' && inputs.dolt-tiers != 'off' }}
-    timeout-minutes: 85
+    if: ${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' && needs.rbe.outputs.mode != 'remote' && inputs.dolt-tiers != 'off' }}
+    # Local tiers keep the same tests and need a larger CPU-bound budget.
+    timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 180 || 85 }}
     continue-on-error: true
     outputs:
       result: ${{ steps.result.outputs.result }}
@@ -3007,7 +3066,7 @@ jobs:
       # closed, add the cold race build (~30).
       - name: bazel test //... --config=doltserver-cmd
         id: test
-        timeout-minutes: 75
+        timeout-minutes: ${{ needs.rbe.outputs.full-local == 'true' && 165 || 75 }}
         run: |
           set -o pipefail
           start=$(date +%s)
@@ -3024,12 +3083,12 @@ jobs:
       # As in bazel-embedded: every shard of the target ran tests (the Go
       # binary shards itself over every top-level test, so together the
       # shards run each exactly once), and skipped only what the census
-      # lists: report-only in mode cache, which executes on this runner (see
-      # bazel-doltserver's step).
+      # lists: report-only in upstream's partial-local/cache execution (see
+      # bazel-doltserver's step), strict in the fork's full-local policy.
       - name: Every target and shard ran tests
         if: ${{ always() && steps.test.outcome != 'skipped' }}
         env:
-          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && 'true' || '' }}
+          SKIP_CENSUS_REPORT_ONLY: ${{ needs.rbe.outputs.enabled != 'true' && needs.rbe.outputs.full-local != 'true' && 'true' || '' }}
         run: python3 tools/bazel/check_testcases.py --bep "$RUNNER_TEMP/bazel-bep.json" --skip-census tools/bazel/skip_census.txt ${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}
 
       - name: Upload test logs

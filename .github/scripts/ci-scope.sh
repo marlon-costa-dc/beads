@@ -14,16 +14,19 @@
 #                        A pull request runs every job. A merge group runs
 #                        the fast set: the Linux jobs and every Bazel lane but
 #                        the Dolt tiers (no Windows, macOS or Nix job). A push
-#                        to main runs the complement: the Windows, macOS and
-#                        Nix jobs, while bazel.yml's own push run is every
-#                        Bazel lane, so pr.yml calls none. Every job the gates
-#                        read thus runs on every push head on main: the queue
+#                        to main or the fork's dc-use runs the complement:
+#                        the Windows, macOS and Nix jobs, while bazel.yml's
+#                        own push run covers the Linux tiers, so pr.yml
+#                        calls none. Upstream's queue coverage is unchanged:
+#                        every job the gates read runs on the push tree through
+#                        its merge group or push workflow. The queue
 #                        lands a batch as one push of its last entry, whose
 #                        merge group ran the fast set on the same tree (which
 #                        contains every entry of the batch), and the push
 #                        runs run the rest; advisory-reports, read by
 #                        neither gate, runs on pull requests only, and a
-#                        direct push has no merge group, as before. Any other
+#                        direct push has no merge group, as before. The fork's
+#                        platform jobs run on dc-use pushes as well. Any other
 #                        event fails the job, and so both gates. Rollback:
 #                        give merge_group pull_request's row (advisory
 #                        aside).
@@ -75,7 +78,7 @@ case "${1:-}" in
         event="${GITHUB_EVENT_NAME:-}"
         scope="$(row "$event")"
         if [[ -z "$scope" ]]; then
-            echo "::error::ci-scope.sh: no scope for event '$event'; PR and PR Risk run on pull_request, merge_group and push to main only"
+            echo "::error::ci-scope.sh: no scope for event '$event'; PR and PR Risk run on pull_request, merge_group and push to integration branches only"
             exit 1
         fi
         tr ' ' '\n' <<<"$scope" >>"$GITHUB_OUTPUT"

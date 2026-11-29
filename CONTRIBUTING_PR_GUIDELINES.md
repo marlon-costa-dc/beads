@@ -2,6 +2,11 @@
 
 This is the source of truth for agents and humans filing pull requests to beads.
 
+Use [FORK.md](FORK.md) for this fork's destination and history policy, and
+[AGENTS.md](AGENTS.md) for agent execution and review requirements.
+
+<!-- Datacosmos contribution guidance revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 ## Philosophy
 
 beads is small and clean. PRs that respect the existing layering land fastest. The codebase has clear layers — schema, storage/issueops, application (cmd/bd) — and the reviewer optimizes for keeping those layers clean and the diff reviewable. The most common rejection reasons are fixable before opening a PR.
@@ -16,9 +21,7 @@ beads is small and clean. PRs that respect the existing layering land fastest. T
 
 ## Sizing and Scoping
 
-**One layer per PR.** If a fix needs changes at both the storage/issueops layer and the application (cmd/bd) layer, file them as separate stacked PRs: the storage primitive first, then the application wiring on top.
-
-**Stack when a fix spans layers.** A PR that touches issueops primitives AND cmd/bd code at the same time is hard to review. Split it. The primitive PR unblocks the application PR.
+**One layer per PR; stack fixes that span layers.** Separate storage/issueops primitives from application (`cmd/bd`) wiring into stacked PRs. The primitive PR comes first and unblocks the application PR, keeping each layer reviewable.
 
 **Keep diffs reviewable.** If your PR is over a few hundred lines, look for ways to split it. A 13K-line diff will not be reviewed.
 
@@ -30,9 +33,7 @@ beads is small and clean. PRs that respect the existing layering land fastest. T
 
 ## Code Style
 
-**Minimize inline code comments.** The reviewer routinely asks for inline comments to be removed. Let the commit message and PR description carry the why. Use comments only for non-obvious invariants that cannot be expressed in the code itself.
-
-**Commit messages over inline comments.** If you feel the need to explain a block of code with a comment, write that explanation in the commit message instead.
+**Keep change motivation in commit messages and PR descriptions.** Use inline comments for non-obvious invariants that cannot be expressed in the code itself; avoid repeating implementation details already clear from the code.
 
 ## When in Doubt
 

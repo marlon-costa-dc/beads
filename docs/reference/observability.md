@@ -1,9 +1,14 @@
 ---
 title: Observability (OpenTelemetry)
-description: Exporting bd metrics and traces over OpenTelemetry (OTLP), with a local VictoriaMetrics and Grafana stack, env vars, and a metric reference.
+description: Export bd metrics over OTLP HTTP and inspect local traces, with a VictoriaMetrics and Grafana stack, environment variables, and a metric reference.
 ---
 
-Beads exports metrics via OTLP HTTP. Telemetry is **disabled by default** — zero overhead when no variable is set.
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; OpenTelemetry activation and environment boundaries. */}
+
+Beads exports OpenTelemetry metrics via OTLP HTTP. OpenTelemetry is
+**disabled by default** and is separate from the
+[command-usage metrics](/reference/faq#does-bd-collect-usage-metrics) controlled
+by `bd metrics`.
 
 ## Recommended local stack
 
@@ -20,9 +25,10 @@ docker compose up -d
 
 ## Configuration
 
-Telemetry is **explicit opt-in**. Set `BD_OTEL_ENABLED=true` and configure the
-exporter via standard OpenTelemetry SDK environment variables — both go in
-your shell profile or workspace `.env`:
+OpenTelemetry is **explicit opt-in**. Set `BD_OTEL_ENABLED=true` and configure
+the exporter via standard OpenTelemetry SDK environment variables in your
+shell profile or the environment of the process launching `bd`. The
+`.beads/.env` loader does not accept standard `OTEL_*` variables.
 
 ```bash
 export BD_OTEL_ENABLED=true
@@ -33,8 +39,10 @@ A standard `OTEL_*` variable alone will not turn bd telemetry on — `bd` won't
 auto-activate from a machine-global `OTEL_*` setting that was set for some
 other instrumented tool.
 
-Log export is not implemented yet. `BD_OTEL_LOGS_URL` is reserved for a future
-VictoriaLogs exporter and does not activate telemetry today.
+Log export is not implemented yet; `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is
+reserved for it. The legacy `BD_OTEL_LOGS_URL` selector still activates
+OpenTelemetry and translates to that setting, even though no logs are
+exported. See [legacy environment variables](#legacy-environment-variables-deprecated).
 
 ### Shell profile (recommended)
 
@@ -48,7 +56,7 @@ export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://localhost:8428/opentelemetry/a
 
 | Variable | Example | Description |
 |----------|---------|-------------|
-| `BD_OTEL_ENABLED` | `true` | **Master switch.** Activates telemetry. Without it, the variables below are ignored. |
+| `BD_OTEL_ENABLED` | `true` | Activates OpenTelemetry. The legacy selectors below can also opt in; standard `OTEL_*` variables alone cannot. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | `http://localhost:8428/opentelemetry/api/v1/push` | Push metrics to an OTLP HTTP receiver. |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | `http://localhost:9428/insert/opentelemetry/v1/logs` | Push logs to an OTLP HTTP receiver (reserved for future log export). |
 | `OTEL_TRACES_EXPORTER` | `console` | Write spans to stderr (dev/debug). |
@@ -71,8 +79,9 @@ Every metric and span carries the OTel resource describing the bd process:
 
 The resource never carries the command line (`process.command_args`), the
 executable path or the OS user name (`process.owner`): the command line can
-hold secrets and search text, and the other two identify the user. The
-command's scrubbed arguments are on the command span only (`bd.args`).
+hold secrets, issue titles and search text, and the other two identify the
+user. The command span's `bd.args` names the command and the flags that were
+set, never their values (see [Traces](#traces-spans)).
 
 Add anything else via `OTEL_RESOURCE_ATTRIBUTES`.
 
@@ -188,8 +197,8 @@ Spans are only exported when `OTEL_TRACES_EXPORTER=console` — there is no trac
 |-----------|-------------|
 | `bd.command` | Subcommand name (`list`, `create`, ...) |
 | `bd.version` | bd version |
-| `bd.args` | Raw arguments passed to the command (e.g. "create 'title' -p 2") |
-| `bd.actor` | Actor (resolved from git config / env) |
+| `bd.args` | Command path and the long names of the flags set on the command line, sorted: `bd create "title" -d "text" -p 2` records `create --description --priority`. Never an argument or a flag value |
+| `bd.actor` | Actor: the `--actor` value, else `BEADS_ACTOR` or config, else git `user.name` or `$USER` |
 
 **`hook.exec`**
 
@@ -198,10 +207,24 @@ Spans are only exported when `OTEL_TRACES_EXPORTER=console` — there is no trac
 | `hook.event` | Event type (`create`, `update`, `close`) |
 | `hook.path` | Absolute path to the script |
 | `bd.issue_id` | ID of the triggering issue |
-| event `hook.stdout` | Script standard output (truncated to 1 024 bytes) |
-| event `hook.stderr` | Script error output (truncated to 1 024 bytes) |
+| event `hook.stdout` | The script wrote to standard output |
+| event `hook.stderr` | The script wrote to standard error |
 
-The `hook.stdout` / `hook.stderr` events carry two attributes: `output` (the text) and `bytes` (original size before truncation).
+The `hook.stdout` / `hook.stderr` events carry one attribute, `bytes` (how much
+the script wrote). The text is not exported: a hook receives the issue as JSON
+on stdin and often echoes or logs it.
+
+### Issue content
+
+Span attributes and events say what ran and count and time it: issue ids,
+actors, issue types, config and `kv` keys, provenance refs, branch and remote
+names, the hook path, and SQL statements with their `?` placeholders. Some of
+these repeat what you typed: an issue id you named, an `--actor` value, a
+`bd kv set` key, a `bd provenance by-ref` ref or a branch name. They never
+carry issue content: no titles, descriptions, notes, labels, comments, close
+reasons, search text, commit messages or hook output, and `bd.args` never
+carries an argument or a flag value. A failed span records its error message,
+which can quote the input that failed.
 
 ---
 

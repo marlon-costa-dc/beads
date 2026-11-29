@@ -5,11 +5,17 @@ The canonical contributor instructions for this repository are in
 files listed in its routing table. Read those, not this file, for workflow,
 build, test, and scope rules.
 
+This fork's PRs target `dc-use`; `main` is the upstream mirror. See
+[FORK.md](../FORK.md) for branch roles and release qualification.
+
 The rules most often missed in review:
 
-- A PR must close a documented GitHub issue (filed before or alongside it).
+- Use an issue when the change warrants discussion or context; small,
+  self-explanatory changes can go straight to a PR whose body explains why.
 - Build with `make install`, never `go build -o bd ./cmd/bd` or `go install ./cmd/bd`.
 - `make ci-pr-lint` must pass with zero issues; choose tests with
   [engdocs/TESTING.md](../engdocs/TESTING.md).
 - Never create test issues in a production database; use `t.TempDir()`.
 - CLI output uses small Unicode status symbols, never emoji icons.
+
+<!-- Datacosmos entry guidance revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->

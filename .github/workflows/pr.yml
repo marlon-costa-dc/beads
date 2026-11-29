@@ -18,16 +18,18 @@ on:
   merge_group:
     types: [ checks_requested ]
   # The post-merge complement: the Windows and macOS jobs a merge group
-  # skipped run on every push to main. The queue lands a batch of entries
+  # skipped run on every push to main or the fork's dc-use. Upstream's queue
+  # lands a batch of entries
   # as one push of its last entry (main fast-forwards to that entry's tested
   # merge-group commit, the same tree), so a push head's tree contains every
   # entry of its batch; an earlier entry gets the complement only as part
-  # of it. bazel.yml's own push run is every Bazel lane, so this run calls
-  # none. A red push run opens the ci/main-red issue (main-ci-alert.yml).
+  # of it. bazel.yml's own push run covers the Linux tiers, so this run calls
+  # none. main-ci-alert.yml reports red pushes in Actions and publishes the
+  # branch issue only when repository.has_issues is true.
   push:
-    branches: [ main ]
+    branches: [ main, dc-use ]
 
-# A push to main keys on its commit: no push's complement run cancels
+# An integration push keys on its commit: no push's complement run cancels
 # another's or waits behind it (GitHub cancels a group's pending run when a
 # newer one queues).
 concurrency:
@@ -53,7 +55,7 @@ env:
   # each cmd/bd test runs once. Rollback: commit "false" here and false in
   # that input together; bazel-integration runs bd_test again on the next run.
   # The flag decides only what this gate requires: a merge group skips the
-  # tier (the scope's dolt-tiers), and main's push run of bazel.yml fails on
+  # tier (the scope's dolt-tiers), and bazel.yml's integration push fails on
   # a cmd/bd tier failure either way (bazel-dolt-int's last step).
   BAZEL_CMD_DOLT_REQUIRED: "true"
 
@@ -62,7 +64,7 @@ jobs:
   # What this event runs (.github/scripts/ci-scope.sh, the same job as
   # pr-risk.yml's): a pull request everything; a merge group the fast set
   # (linux: the Linux jobs and the Bazel call, dolt-tiers off: no Dolt-tier
-  # lane; no platforms job, no advisory report); a push to main the
+  # lane; no platforms job, no advisory report); an integration push the
   # complement (platforms: the Windows and macOS jobs). Every other job
   # needs it and runs on one of its switches, and ci-gate excuses a skip
   # only where it says so (engdocs/CI_REQUIRED_CHECK_TOPOLOGY.md, "Merge
@@ -128,13 +130,29 @@ jobs:
       # migrations. Checks A and B (duplicate versions, nondeterministic SQL)
       # read only the tree and run in Bazel. Details:
       # scripts/check-migration-hygiene.sh.
+      #
+      # The base is the same one the .beads guard below takes: origin/<base
+      # branch> on a pull_request, merge_group.base_sha in the merge queue.
+      # It is not pull_request.base.sha: that commit stays behind when the
+      # base branch moves, while the checkout is the pull request merged
+      # into the base branch's tip. Diffed from the commit left behind,
+      # every migration the base branch changed or added since counts as
+      # this pull request's (#6588).
       - name: Run migration hygiene checks
         id: migration-hygiene
         if: ${{ !cancelled() }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MIGRATION_HYGIENE_SCOPE: delta
-        run: ./scripts/check-migration-hygiene.sh
+        run: |
+          base="${MERGE_GROUP_BASE_SHA:-origin/${GITHUB_BASE_REF:-main}}"
+          # Fail closed: the script skips checks C, D and E with a warning
+          # when it cannot resolve its base.
+          if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            echo "::error::diff base $base is unavailable"
+            exit 1
+          fi
+          BASE_SHA="$base" ./scripts/check-migration-hygiene.sh
 
       # Fast check to catch accidental .beads/issues.jsonl changes from
       # contributors. Runs on both PR triggers: a pull_request diffs against
@@ -169,7 +187,7 @@ jobs:
 
   # The lingering-handle liveness regression test is //go:build windows: the
   # Ubuntu job above selects it by name but compiles it out, and main.yml's
-  # Windows job runs only on pushes to main (build/smoke, no go test). Run
+  # upstream Windows job runs only on pushes to main (build/smoke, no go test). Run
   # the liveness pair and native config fixture on Windows so their platform
   # regressions actually execute at PR time. The init credential shell
   # fixtures are a separate concern and run natively in
@@ -177,10 +195,10 @@ jobs:
   # Blacksmith Windows (blacksmith-4vcpu-windows-2025: GitHub's windows-2025
   # image minus the full Visual Studio IDE/EdgeDriver/WinAppDriver, VS Build
   # Tools 2022 present, no Linux Docker) for every PR, forks and Dependabot
-  # included (ga-96smfk.22), and every push to main: Windows and macOS jobs
+  # included (ga-96smfk.22), and every integration push: Windows and macOS jobs
   # run on Blacksmith, everything Linux under Bazel on rbe-west. A merge
   # group skips the Windows and macOS jobs (the scope job's platforms
-  # switch); the push to main that lands it (with its batch) runs them.
+  # switch); the integration push that lands it runs them.
   # The first step builds ./cmd/bd with CGO_ENABLED=1 (embedded Dolt); the
   # toolchain diagnostic step below prints which cgo toolchain backs it. Since
   # ga-96smfk.22 this job (not a cross-compiled "-prebuilt" twin) is the
@@ -477,7 +495,7 @@ jobs:
   # //scripts/gitattributespolicy:gitattributespolicy_required_host_test
   # (-required-host -expected-goos linux), both on rbe-west's Linux workers.
   # The macOS and Windows legs stay here, on Blacksmith for every PR, forks
-  # and Dependabot included (ga-96smfk.22), and every push to main (a merge
+  # and Dependabot included (ga-96smfk.22), and every integration push (a merge
   # group skips them: the scope job's platforms switch). Each leg's
   # `include` entry names its Blacksmith label in `runner`, GitHub-hosted in
   # a fork repository, which has no Blacksmith (`os` keeps the
@@ -857,7 +875,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Retain the fork’s pre-merge macOS coverage. The upstream Bazel
+  # Own the fork's macOS coverage on PRs and integration pushes. The Bazel
   # Dolt tier owns storage and doctor coverage on Linux.
   test-macos:
     name: Test (macos-latest)
@@ -914,6 +932,7 @@ jobs:
         run: go build -v -tags gms_pure_go ./cmd/bd
 
       - name: Test
+        id: test
         env:
           BEADS_TEST_BD_BINARY: ${{ github.workspace }}/bd
           GOCACHE: ${{ runner.temp }}/go-cache/race
@@ -924,7 +943,21 @@ jobs:
         # intermittently dies on the alarm and the panic names whichever test was
         # in flight, which reads like a hang instead of the clock running out. 30m
         # matches every other -race lane here for this same code.
-        run: go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./...
+        run: |
+          set -o pipefail
+          rc=0
+          go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./... 2>&1 | tee "$RUNNER_TEMP/macos-test.log" || rc=$?
+          exit "$rc"
+
+      - name: Upload macOS test log
+        if: failure() && steps.test.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: macos-test-log-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-test.log
+          retention-days: 7
+          if-no-files-found: error
 
   #
   # F7a: fold of a 3-host matrix (native, msys2, cygwin) into one sequential
@@ -1544,13 +1577,13 @@ jobs:
   # ci-gate requires each of them to have run remotely on rbe-west and
   # passed: every lane on every pull_request, every lane but the Dolt tiers
   # on a merge group (the scope passes dolt-tiers "off" there, and the call
-  # reports it back for ci-gate to check; main's push run of bazel.yml runs
+  # reports it back for ci-gate to check; bazel.yml's integration push runs
   # them after the merge). Same-repo PRs and merge groups run in mode
   # remote, fork and Dependabot PRs through rbe-west's mint (rbe-fork,
   # modes fork-ro/fork-rw). Mode skip (the farm switch off) or local (no
   # secret, or rbe-fork closed or refusing) is red, never a silent pass
   # with fewer tests. bazel.yml has no pull_request/merge_group trigger of
-  # its own: this call is its only PR run. A push to main skips the call
+  # its own: this call is its only PR run. An integration push skips the call
   # (the scope's linux switch): bazel.yml's own push run is every lane, and
   # its rrc-seed mints only for a main-push bazel.yml token. It gets the
   # four RBE secrets and the pre-warm app key and nothing else. Test results
@@ -1593,7 +1626,7 @@ jobs:
       # "off" on a merge group: no Dolt-tier lane (embedded, dolt-race and
       # dolt-int, and their members outside mode remote). With
       # cmd-dolt-required above that leaves the integration build's
-      # //cmd/bd:bd_test to main's push run too.
+      # //cmd/bd:bd_test to the integration push run too.
       dolt-tiers: ${{ needs.scope.outputs.dolt-tiers }}
 
   ci-gate:
@@ -1611,6 +1644,8 @@ jobs:
     needs:
       - scope
       - fast-checks
+      - test-macos
+      - test-windows-small
       - test-windows-liveness
       - worktree-remove-windows
       - check-doc-flags
@@ -1647,7 +1682,7 @@ jobs:
             BAZEL_DOLTSERVER
             BAZEL_PROXIED
             BAZEL_SERVER_STORAGE
-            BAZEL_REMOTE
+            BAZEL_EXECUTION
           # The scope job (.github/scripts/ci-scope.sh): SCOPE (set by the
           # run script) is its result, red when its outputs are missing or
           # are not one event's row. It alone excuses a skip: of the ids
@@ -1660,14 +1695,14 @@ jobs:
           SCOPE_LINUX: ${{ needs.scope.outputs.linux }}
           SCOPE_ADVISORY: ${{ needs.scope.outputs.advisory }}
           # platforms false (a merge group): the Windows and macOS jobs,
-          # which main's push run runs.
+          # which the integration push runs.
           CI_SCOPE_PLATFORMS_IDS: >-
             TEST_WINDOWS_LIVENESS
             WORKTREE_REMOVE_WINDOWS
             CHECK_DOC_FRESHNESS_PLATFORMS
             PR_PREFLIGHT_PLATFORMS
             WINDOWS_MAKE_SHELL
-          # linux false (a push to main): the Linux jobs, which the merge
+          # linux false (an integration push): the Linux jobs, which the merge
           # group ran on the same tree, and the whole Bazel call, which
           # bazel.yml's own push run replaces.
           CI_SCOPE_LINUX_IDS: >-
@@ -1687,7 +1722,7 @@ jobs:
             BAZEL_PROXIED
             BAZEL_SERVER_STORAGE
             BAZEL_CMD_DOLT
-            BAZEL_REMOTE
+            BAZEL_EXECUTION
           # fast-checks' two base-diff steps; each token reads that step's
           # outcome (via the job's outputs), with a 'skipped' fallback for a
           # lost job (see FAST_CHECKS below). TestPRCIGateFastChecksTokens
@@ -1702,6 +1737,10 @@ jobs:
           # reds) - FAST_CHECKS gives ci-gate.sh one clear line naming the
           # job.
           FAST_CHECKS: ${{ needs.fast-checks.result }}
+          # Required by the known fork below; upstream retains its existing
+          # aggregate membership. Scope alone may excuse a merge-group skip.
+          TEST_MACOS: ${{ needs.test-macos.result }}
+          TEST_WINDOWS_SMALL: ${{ needs.test-windows-small.result }}
           TEST_WINDOWS_LIVENESS: ${{ needs.test-windows-liveness.result }}
           WORKTREE_REMOVE_WINDOWS: ${{ needs.worktree-remove-windows.result }}
           CHECK_DOC_FLAGS: ${{ needs.check-doc-flags.result }}
@@ -1729,58 +1768,54 @@ jobs:
           # "true": see the run script.
           BAZEL_CMD_DOLT: ${{ needs.bazel.outputs.bazel-cmd-dolt || 'skipped' }}
           # Inputs of bazel-gate.sh, which sets BAZEL (the call's aggregate,
-          # red on a missing or inconsistent mode) and BAZEL_REMOTE, and the
+          # red on a missing or inconsistent mode) and BAZEL_EXECUTION, and the
           # expected skips from bazel.yml's own rbe job decision and, for
           # the Dolt-tier lanes, from what the call reports it ran.
           BAZEL_CALL: ${{ needs.bazel.result }}
           BAZEL_RBE_MODE: ${{ needs.bazel.outputs.rbe-mode }}
           BAZEL_RBE_ENABLED: ${{ needs.bazel.outputs.rbe-enabled }}
+          BAZEL_FULL_LOCAL: ${{ needs.bazel.outputs.full-local }}
           BAZEL_DOLT_TIERS: ${{ needs.bazel.outputs.dolt-tiers }}
         run: |
           skipped_ok=""
+          if [[ "$GITHUB_REPOSITORY" == "marlon-costa-dc/beads" ]]; then
+            CI_GATE_REQUIRED="$CI_GATE_REQUIRED TEST_MACOS TEST_WINDOWS_SMALL"
+            CI_SCOPE_PLATFORMS_IDS="$CI_SCOPE_PLATFORMS_IDS TEST_MACOS TEST_WINDOWS_SMALL"
+          fi
           # The cmd/bd Dolt-server tier (bazel.yml's bazel-cmd-dolt) is
           # advisory until BAZEL_CMD_DOLT_REQUIRED (top of this file) is
           # "true"; it is never in the static list above.
           if [[ "$BAZEL_CMD_DOLT_REQUIRED" == "true" ]]; then
             CI_GATE_REQUIRED="$CI_GATE_REQUIRED BAZEL_CMD_DOLT"
           fi
-          export CI_GATE_REQUIRED
+          export CI_GATE_REQUIRED CI_SCOPE_PLATFORMS_IDS
           # The scope: its result, and the jobs it turned off for this event
           # (the CI_SCOPE_*_IDS above: none on a pull request, the Windows
           # and macOS jobs on a merge group, the Linux jobs and the Bazel
-          # call on a push to main).
+          # call on an integration push).
           SCOPE="$(bash .github/scripts/ci-scope.sh result)"
           export SCOPE
           skipped_ok="$skipped_ok $(bash .github/scripts/ci-scope.sh skips)"
-          # Bazel lanes skipped by design in the call's execution mode (all
-          # of them in mode skip, the remote-only embedded, proxied and
-          # server-storage tiers in modes local and cache (cache: rbe=cache
-          # dispatches only, never a PR), and integration in mode local), the Dolt-tier lanes when the scope turned them
-          # off and the call reports it ran without them (a merge group),
-          # and the aggregate unless the mode is missing or invalid.
+          # The decision excuses only jobs its mode and scope do not run.
+          # full-local excuses no execution-mode skip; a merge group's
+          # Dolt-tier skips still require both scope and call to report off.
           skipped_ok="$skipped_ok $(bash .github/scripts/bazel-gate.sh skips)"
           BAZEL="$(bash .github/scripts/bazel-gate.sh aggregate)"
           export BAZEL
           # The Bazel lanes are the only run of every Linux Go test tier
-          # (there is no legacy job to fall back to), so on every pull_request
-          # and merge group they must have run remotely on rbe-west: mode
-          # remote, or fork-ro/fork-rw through rbe-fork for a PR without the
-          # CI secrets; mode skip (the farm switch off) or local (no
-          # secret, or rbe-fork closed or refusing) is red whatever
-          # bazel-gate.sh's skip list allows; each lane's own result is
-          # required above. A push to main's run never starts the call
-          # (skipped, which only its scope excuses). A fork repository's own
-          # CI (owner id not gastownhall's 255961667, bazel.yml's FORK_REPO)
-          # is always mode local, so a re-run never turns it green: the
-          # message says so instead of asking for one.
-          BAZEL_REMOTE="$(bash .github/scripts/bazel-gate.sh remote)"
-          if [[ "$BAZEL_REMOTE" == not-run-remotely ]]; then
+          # (there is no legacy job to fall back to). Upstream requires
+          # remote execution; this fork's full-local decision runs the same
+          # required jobs on GitHub-hosted runners. Both paths require each
+          # lane's own result above. Partial local, cache and skip modes fail.
+          # A push's unstarted call is excused only by its own scope.
+          BAZEL_EXECUTION="$(bash .github/scripts/bazel-gate.sh execution)"
+          if [[ "$BAZEL_EXECUTION" == incomplete-execution ]]; then
             if [[ "${GITHUB_REPOSITORY_OWNER_ID:-}" != 255961667 ]]; then
-              echo "::error::The Bazel lanes did not run remotely on rbe-west (mode '${BAZEL_RBE_MODE:-none}'): this is a fork repository's own CI ($GITHUB_REPOSITORY), which always runs them in mode local, so this gate stays red here and a re-run will not change that. Open the pull request against gastownhall/beads to run them on rbe-west."
+              echo "::error::The Bazel execution decision is incomplete (mode '${BAZEL_RBE_MODE:-none}', full-local '${BAZEL_FULL_LOCAL:-none}'): this is a fork repository's own CI ($GITHUB_REPOSITORY). All required tiers must run through its full-local policy, or the pull request must target gastownhall/beads for remote execution."
             else
               echo "::error::The Bazel lanes did not run remotely on rbe-west (mode '${BAZEL_RBE_MODE:-none}'); they are this PR's only run of the Linux Go test tiers. In mode local on a PR without the CI secrets, rbe-fork was closed or refused this run: re-run all jobs later."
             fi
           fi
-          export BAZEL_REMOTE
+          export BAZEL_EXECUTION
           export CI_GATE_SKIPPED_OK="$skipped_ok"
           bash .github/scripts/ci-gate.sh

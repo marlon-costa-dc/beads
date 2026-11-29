@@ -13,7 +13,8 @@
 # Regenerate: python3 tools/bazel/check_skip_census.py --write --testlogs-dir DIR
 #   (DIR: a lane's "Upload test logs" artifact from a run on rbe-west; the
 #   dolt-int job uploads nothing when only the census fails, so for it copy the
-#   printed "delete from"/"add to" lines). Modes cache and local only report.
+#   printed "delete from"/"add to" lines). Partial local/cache execution in the
+#   dolt-server and cmd/bd Dolt-server lanes is report-only; full-local enforces.
 # A skip that depends on process-global state left by earlier tests is not
 # stable: rules_go shards tests round-robin by index, so any added or removed
 # test in the package changes what ran first. Fix such a test, do not list it.
@@ -111,7 +112,6 @@
 //internal/httpclient:httpclient_served_provider_test TestServedLifecycleUpdateResolvesBothPlanesUnlessRestricted KNOWN DIVERGENCE W-UpdateRequest.IssuePlaneOnly
 //internal/httpclient:httpclient_served_provider_test TestServedReleaserRefusesAForeignClaimUntilForced KNOWN DIVERGENCE L-release-notowner
 //internal/httpclient:httpclient_served_provider_test TestServedReleaserRefusesAnUnheldIssue KNOWN DIVERGENCE L-release-notclaimed
-//internal/httpclient:httpclient_served_test TestCAFileHygieneRefusesGroupWritableFile other
 //internal/httpclient:httpclient_served_test TestExpectedRevisionContract/AcceptsAWriteNamingNoVersion nil-hook CompareAndSetVersion
 //internal/httpclient:httpclient_served_test TestExpectedRevisionContract/AcceptsAWriteNamingTheCurrentVersion nil-hook CompareAndSetVersion
 //internal/httpclient:httpclient_served_test TestExpectedRevisionContract/CoversFieldsOutsideAnyWatchedSubset nil-hook CompareAndSetVersion

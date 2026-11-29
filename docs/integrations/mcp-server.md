@@ -1,20 +1,28 @@
 ---
 title: MCP Server
-description: Run the beads-mcp server for MCP-only environments like Claude Desktop where the bd CLI is unavailable
+description: Run beads-mcp for clients without direct shell access, using the bd CLI installed on the server host
 ---
+
+{/* Documentation revision: 1.2; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; MCP host prerequisites and context comparison. */}
 
 Use beads in MCP-only environments.
 
 ## When to Use MCP
 
-Use MCP server when CLI is unavailable:
+Use the MCP server when the agent cannot invoke the CLI directly:
 - Claude Desktop (no shell access)
 - Sourcegraph Amp without shell
 - Other MCP-only environments
 
-**Prefer CLI + hooks** when shell is available - it's more context efficient.
+**Prefer CLI + hooks** when shell is available: it reuses the agent's existing shell tools and supplies workflow guidance through `bd prime`.
 
 ## Installation
+
+Install the [bd CLI](/getting-started/installation) on the machine running
+`beads-mcp` first. The MCP server invokes `bd` for its operations; installing
+the Python package alone does not install or replace the CLI. Make `bd`
+available on that process's `PATH`, or set `BEADS_PATH` in the MCP configuration
+to its executable path.
 
 ### Using uv (Recommended)
 
@@ -146,10 +154,12 @@ The MCP server translates to appropriate `bd` commands.
 
 | Aspect | CLI + Hooks | MCP Server |
 |--------|-------------|------------|
-| Context overhead | ~1-2k tokens | 10-50k tokens |
-| Latency | Direct calls | MCP protocol |
+| Context inputs | Workflow text and memories from `bd prime` | Tool schemas and results selected by the MCP client |
+| Execution path | Agent shell invokes `bd` | MCP client calls `beads-mcp`, which invokes `bd` |
 | Setup | Hooks config | MCP config |
-| Availability | Shell required | MCP environments |
+| Availability | Agent shell access | MCP client; `bd` installed on the server host |
+
+Token use varies with the client, tool discovery, workflow template, memories, and returned data. `beads-mcp` provides `discover_tools`, `get_tool_info`, minimal issue views, and result compaction, but those helpers do not guarantee that every client omits unused tool schemas. Measure representative requests in your environment before comparing cost or latency; no fixed CLI-to-MCP ratio is established here.
 
 ## Troubleshooting
 

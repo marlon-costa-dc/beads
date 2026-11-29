@@ -763,7 +763,7 @@ func TestBazelRestoredCachesAreVerified(t *testing.T) {
 // against its pin before it is installed, and a file with other content is
 // removed and downloaded; like every actions/cache entry, the rest of the
 // archive is trusted for who writes it, which is only bazel-test's
-// push-to-main step. Bazelisk runs the checked binary from a home seeded in
+// trusted-push step. Bazelisk runs the checked binary from a home seeded in
 // its own layout, never a tools/bazel wrapper, and must not download (its
 // download URL cannot resolve there). Downloads give up on a transfer too
 // slow to finish in time for its file and fall back to Bazel's GitHub
@@ -834,7 +834,7 @@ func TestSetupBazelBinariesComeFromAVerifiedCacheEntry(t *testing.T) {
 
 	for _, step := range steps {
 		if actionFamily(step.Uses) == cacheSaveActionFamily {
-			t.Errorf("setup-bazel step %q saves a cache; only %s's push-to-main steps may", step.Name, bazelJobName)
+			t.Errorf("setup-bazel step %q saves a cache; only %s's trusted-push steps may", step.Name, bazelJobName)
 		}
 	}
 	// The outputs the save reads: the restore's primary key (set before the
@@ -856,7 +856,7 @@ func TestSetupBazelBinariesComeFromAVerifiedCacheEntry(t *testing.T) {
 			t.Errorf("setup-bazel output %s = %q, want %q", name, got, want)
 		}
 	}
-	// The one writer: bazel-test's push-to-main step, under the key the
+	// The one writer: bazel-test's trusted-push step, under the key the
 	// restore computed (TestBazelWorkflowCacheTopology pins the runner
 	// cache's beside it).
 	save := readCIWorkflow(t, bazelWorkflowName).job(t, bazelJobName).step(t, "Save Bazelisk and Bazel")
@@ -864,7 +864,7 @@ func TestSetupBazelBinariesComeFromAVerifiedCacheEntry(t *testing.T) {
 		save.With["key"] != "${{ steps.bazel.outputs.bin-cache-key }}" {
 		t.Errorf("%s Save Bazelisk and Bazel uses %q with %v; want actions/cache/save of %s under setup-bazel's bin-cache-key", bazelJobName, save.Uses, save.With, binPath)
 	}
-	if want := "${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}"; save.If != want {
-		t.Errorf("Save Bazelisk and Bazel if %q, want %q (only a push to main that missed writes the entry)", save.If, want)
+	if save.If != bazelBinCacheSaveIf {
+		t.Errorf("Save Bazelisk and Bazel if %q, want %q (only a trusted push with verified setup and a cache miss writes the entry)", save.If, bazelBinCacheSaveIf)
 	}
 }

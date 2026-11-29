@@ -43,9 +43,10 @@ Lines for a label the invocation did not test are not judged, so one census
 serves every lane; --label (repeatable) narrows the judged labels the way
 check_testcases.py's --label does. bazel.yml runs the census through
 check_testcases.py --skip-census in every Dolt-tier lane's "Every target and
-shard ran tests" step. Where a lane executes on the runner (modes cache and
-local), the executor's own environment changes which tests skip, so those
-runs pass --skip-census-report-only.
+shard ran tests" step. The dolt-server and cmd/bd Dolt-server lanes retain
+--skip-census-report-only for partial local/cache execution, where the
+runner environment changes which tests skip. Full-local fork execution
+enforces the census.
 
 --write regenerates the census from the given test.xml files: the lines of
 every label they cover completely are replaced by what they skipped, other

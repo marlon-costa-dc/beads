@@ -37,6 +37,8 @@
 
 # AGENTS.md — beads
 
+<!-- Datacosmos contribution guidance revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 > Packaged governance `agents-governance` `0.6.3` owns the capability indexes: 71 agents, 112 rules, 141 skills. Consume them through `GovernanceBundle`; do not copy their bodies here.
 
 <!-- AIHUB-AGENTS-SCOPE-LOCAL-BEGIN -->
@@ -55,7 +57,9 @@ end lists them. `CLAUDE.md` files are symlinks to their sibling `AGENTS.md`.
 
 ## How work flows here
 
-GitHub Issues is the public tracker. Use an issue when it adds context
+GitHub Issues is the upstream public tracker. Check the destination
+repository's issue availability before filing; fork operations are described
+in [FORK.md](FORK.md). Use an issue when it adds context
 reviewers need: a user-visible bug, a behavior or design change worth
 discussing, or work that spans several PRs. The issue carries the
 reproduction, impact, and evidence for a bug, or the motivation, impact, risk,
@@ -66,8 +70,9 @@ explains the why.
 1. If the change warrants an issue, find or file one with the bug or feature
    form. It does not need maintainer approval first; file it before or
    alongside the PR.
-2. Work on a branch, open a PR against `main` (its body says
-   `Closes #<issue>` when there is one), and let CI and review run.
+2. Work on a branch and open a PR against the integration branch defined in
+   [Fork lane and language boundary](#fork-lane-and-language-boundary).
+   Its body says `Closes #<issue>` when there is one; let CI and review run.
 3. Maintainers triage issues with `status/needs-triage`, `status/needs-info`,
    `status/needs-repro`, `status/needs-design`, and `status/accepted`
    (confirmed); see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -96,11 +101,14 @@ validated by this repository's root Makefile; no flext/Python facade rule applie
 - Before implementing work, opening a PR, or merging/closing a PR, run the PR
   preflight:
   ```bash
-  scripts/pr-preflight.sh --search "<topic keywords>" --repo gastownhall/beads
-  scripts/pr-preflight.sh <pr-number> --repo gastownhall/beads
+  scripts/pr-preflight.sh --search "<topic keywords>" --repo marlon-costa-dc/beads
+  scripts/pr-preflight.sh <pr-number> --repo marlon-costa-dc/beads
   ```
   The preflight is the agent gate for PR handling; do not rely on
-  auto-discovery of CONTRIBUTING.md.
+  auto-discovery of CONTRIBUTING.md. These are the underlying maintainer/CI
+  commands; agent execution follows the root Make entrypoint rule above.
+  Inspect upstream prior art separately with `--repo gastownhall/beads`;
+  a fork PR number must be checked against the fork repository.
 - Use `gh` for GitHub issues and PRs, not browser tools. Write PR, issue,
   comment, and review bodies to a file, run `scripts/gh-body-lint <body-file>`,
   and pass the file with `gh ... --body-file`. Sign agent-written GitHub
@@ -195,12 +203,11 @@ make install       # build and install bd to ~/.local/bin (canonical)
   certificate `--config=remote-exec`, agent hosts whose `~/.bazelrc` names the
   executor neither. Make yours the default with a `build --config=...` line in
   the gitignored `.bazelrc.local`, or pass `BAZEL_FLAGS=...` to make.
-- Agents run tests only with `bazel test`, also while iterating on one
-  behavior:
-
-  ```bash
-  bazel test //cmd/bd:bd_test --config=ci --test_filter='^TestName$' --test_output=all
-  ```
+- Agents execute tests through declared, selector-free root Make verbs,
+  under prelude rule 13. The underlying Bazel lanes and focused filters in
+  [engdocs/TESTING.md](engdocs/TESTING.md) are maintainer/CI references. If a
+  required operation has no Make entrypoint, record that limitation and use
+  its native CI evidence; do not invent a target or bypass the facade.
 
   A target also passes when the test never ran (a filter that matches
   nothing, a skip, a file the configuration does not compile), so count a run
@@ -210,18 +217,18 @@ make install       # build and install bd to ~/.local/bin (canonical)
   [engdocs/TESTING.md](engdocs/TESTING.md) names the tests `--config=ci` does
   not run (Dolt-backed, `-short`-gated, integration-tagged, `TestEmbedded*`
   and embedded-Dolt, files `BUILD.bazel` does not list) and the way into
-  each. An unchanged target returns its cached result, which is the same
-  evidence. Finish with `make test`.
-- Agents do not run `go test` (`./scripts/test.sh`, `make test-go`): CI does
-  not enforce it, it skips nogo, gofmt and the guards, and agent hosts may
-  refuse it. It stays a convenience for humans working offline. The exception
-  is regenerating golden files (`make corpus-regen`, `make githooks-regen`,
-  `BD_UPDATE_GOLDEN=1`), which Bazel cannot do: see "Regenerating Golden
-  Files" in [engdocs/TESTING.md](engdocs/TESTING.md).
+  each. Record cache hits separately under prelude rule 14 rather than
+  claiming a new execution. Finish with `make test`.
+- Direct `go test` and `./scripts/test.sh` are human inner-loop conveniences,
+  not the full CI gate: they omit nogo, gofmt and repository guards. Declared
+  root facades such as `make check-pr-gates`, `make corpus-regen` and
+  `make githooks-regen` own their specific checks or generation steps; none
+  replaces the final Bazel-backed gate. See "Regenerating Golden Files" in
+  [engdocs/TESTING.md](engdocs/TESTING.md).
 - **Do NOT** use `go build -o bd ./cmd/bd`, `go install ./cmd/bd`, or raw
   `go run ./cmd/bd ...`: they bypass the canonical build path, leave stale
-  binaries, and raw `go run` misses the `gms_pure_go` tag. Use `make install`,
-  `./bd`, or `go run -tags gms_pure_go ./cmd/bd ...`.
+  binaries, and raw `go run` misses the `gms_pure_go` tag. Build with
+  `make install` and use the resulting executable for authorized CLI work.
 - All new features need tests.
 - **Never pollute a production database with test issues.** Use `t.TempDir()`
   in Go tests and a disposable working directory for manual `bd` experiments.
@@ -244,18 +251,23 @@ make install       # build and install bd to ~/.local/bin (canonical)
   unavailable.
 - Maintainers working from the internal ledger may also end the subject with
   the bead ID, e.g. `(bd-abc)`, so `bd doctor` can detect orphaned issues.
-- Work on a feature branch and open a PR against `main`; direct pushes to
-  `main` are reserved for releases and narrow operational fixes.
-- When the user asks to bump the version, use `./scripts/bump-version.sh`; the
-  full release process is in [RELEASING.md](RELEASING.md).
+- Follow [FORK.md](FORK.md) for the destination branch: fork changes return
+  to `dc-use` through a reviewed PR; `main` receives only upstream mirror
+  fast-forwards. Separate upstream contributions target upstream `main`.
+- When the user asks to bump the version, follow [RELEASING.md](RELEASING.md).
+  Its `./scripts/bump-version.sh` command is a maintainer reference; agents
+  use a declared Make facade when available and record one that is missing.
 
 ## Ending a session
 
-Do not push to `main`. Before handing off:
+Publish fork work on its change branch and PR. Mirror maintenance follows
+[FORK.md](FORK.md); it does not publish fork customizations. Before handing off:
 
 1. Run the quality gates your change needs (`make test`, `make ci-pr-lint`,
    and the other Bazel lanes [engdocs/TESTING.md](engdocs/TESTING.md)
-   selects). If gates are broken on `main`, report it as a P0 issue.
+   selects). Treat broken gates on the configured integration branch as P0,
+   reporting their repository, branch and tested SHA; distinguish the upstream
+   mirror from `dc-use`.
 2. Record follow-up work as GitHub issues (or ledger beads, for maintainers).
 3. Commit, push, or open a PR only when the person you are working for asked
    you to. Report changed files, validation run, and anything left open.

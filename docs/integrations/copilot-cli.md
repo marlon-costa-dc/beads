@@ -3,6 +3,8 @@ title: GitHub Copilot CLI Integration Design
 description: Design rationale and setup for the Copilot CLI integration, which uses a plugin manifest plus repository instructions
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; context and performance comparison. */}
+
 This document explains design decisions for GitHub Copilot CLI integration in beads.
 
 For **VS Code + MCP**, see [GitHub Copilot](/integrations/github-copilot).
@@ -16,7 +18,7 @@ For **VS Code + MCP**, see [GitHub Copilot](/integrations/github-copilot).
 
 **Alternative: VS Code MCP** - For Copilot Chat in the editor:
 - Native tool calling through MCP
-- Higher context overhead from tool schemas
+- Tool schemas contribute to context according to the client's discovery and loading behavior
 - Use when you want editor-native tool access instead of terminal-first workflow
 
 ## Why Plugin + Instructions Over Custom Setup Code?
@@ -40,17 +42,12 @@ For **VS Code + MCP**, see [GitHub Copilot](/integrations/github-copilot).
 
 ## Why Copilot CLI Over MCP for Terminal Work?
 
-**Context efficiency still matters**, even with large context windows:
+The plugin reuses the agent's shell tools and supplies workflow guidance through `bd prime`, without registering a separate Beads MCP tool catalog. Consider these dimensions when comparing integrations:
 
-1. **Compute cost scales with tokens** - Every token in context is processed on every inference
-2. **Latency increases with context** - Smaller prompts keep the CLI more responsive
-3. **Energy consumption** - Lean prompts are more sustainable over long sessions
-4. **Attention quality** - Models generally perform better with tighter, more relevant context
-
-**The math:**
-- MCP tool schemas can add 10-50k tokens to context
-- `bd prime` adds ~1-2k tokens of workflow context
-- That is an order-of-magnitude reduction in overhead
+1. **Context budget** - Workflow text, memories, tool definitions, and results all use space; their sizes depend on configuration and client behavior.
+2. **Cost and latency** - Model pricing, caching, tool discovery, and round trips affect the result. Measure representative sessions instead of assuming a fixed token or speed ratio.
+3. **Resource use** - These docs provide no energy benchmark; token estimates alone do not establish an energy saving.
+4. **Relevance** - Load the guidance and issue details needed for the task. A smaller prompt alone does not guarantee better model output.
 
 ## Installation
 

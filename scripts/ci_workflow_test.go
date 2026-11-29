@@ -788,6 +788,9 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 		// rather than in matrix.test-flags, so editing the matrix cannot
 		// silently drop it.
 		mainTestCommand = "go test -tags gms_pure_go -v -race -short -timeout=30m -skip '^TestEmbedded' ./..."
+		prTestCommand   = "set -o pipefail\nrc=0\n" + mainTestCommand +
+			` 2>&1 | tee "$RUNNER_TEMP/macos-test.log" || rc=$?` + "\n" +
+			`exit "$rc"` + "\n"
 	)
 
 	workflows := map[string]ciWorkflow{
@@ -795,7 +798,8 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 		"pr.yml":   readCIWorkflow(t, "pr.yml"),
 	}
 
-	// The fork keeps a pre-merge macOS leg as well as the post-merge gate.
+	// Main owns the upstream push suite; PR owns the fork suite on PRs and
+	// integration pushes. Their commands and workspace-binary reuse agree.
 	mainTest := workflows["main.yml"].job(t, "test")
 	assertStepRunsExactly(t, mainTest, "Build", buildCommand)
 	assertStepRunsExactly(t, mainTest, "Test", mainTestCommand)
@@ -807,6 +811,12 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 	}
 	assertStepEnvValue(t, mainTest, "Test", "BEADS_TEST_BD_BINARY", workspaceBDBinary)
 
+	prTest := workflows["pr.yml"].job(t, "test-macos")
+	assertStepRunsExactly(t, prTest, "Build", buildCommand)
+	assertStepRunsExactly(t, prTest, "Test", prTestCommand)
+	assertStepsBefore(t, prTest, []string{"Build"}, []string{"Test"})
+	assertStepEnvValue(t, prTest, "Test", "BEADS_TEST_BD_BINARY", workspaceBDBinary)
+
 	for workflowName, workflow := range workflows {
 		for jobName, job := range workflow.Jobs {
 			for _, step := range job.Steps {
@@ -816,6 +826,62 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPRMacOSTestLogPreservesOutputAndExitStatus(t *testing.T) {
+	bash := requireHostTool(t, "bash")
+	job := readCIWorkflow(t, "pr.yml").job(t, "test-macos")
+	step := job.step(t, "Test")
+	if step.ID != "test" || step.If != "" || (step.ContinueOnError != nil && step.ContinueOnError != false) {
+		t.Errorf("macOS Test must remain required: id=%q if=%q continue-on-error=%v", step.ID, step.If, step.ContinueOnError)
+	}
+	assertTestStepKeepsExitStatus(t, step)
+
+	upload := job.step(t, "Upload macOS test log")
+	if upload.If != "failure() && steps.test.outcome == 'failure'" || upload.TimeoutMinutes != 3 ||
+		upload.Uses != "actions/upload-artifact@"+uploadArtifactSHA ||
+		(upload.ContinueOnError != nil && upload.ContinueOnError != false) {
+		t.Errorf("macOS test log upload must be pinned, bounded and required after test failure: %+v", upload)
+	}
+	wantUpload := map[string]string{
+		"name":              "macos-test-log-${{ github.run_attempt }}",
+		"path":              "${{ runner.temp }}/macos-test.log",
+		"retention-days":    "7",
+		"if-no-files-found": "error",
+	}
+	if !reflect.DeepEqual(upload.With, wantUpload) {
+		t.Errorf("macOS test log upload = %v, want %v", upload.With, wantUpload)
+	}
+	assertStepsBefore(t, job, []string{"Test"}, []string{upload.Name})
+
+	for _, status := range []int{0, 23} {
+		t.Run(fmt.Sprintf("exit_%d", status), func(t *testing.T) {
+			dir := t.TempDir()
+			script := `go() {
+  printf 'test stdout\n'
+  printf 'test stderr\n' >&2
+  return "$MACOS_LOG_TEST_EXIT"
+}
+` + step.Run
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-e", "-c", script)
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"RUNNER_TEMP=" + msysPath(dir),
+				"MACOS_LOG_TEST_EXIT=" + strconv.Itoa(status),
+			}
+			out, err := cmd.CombinedOutput()
+			if got := exitCode(err); got != status {
+				t.Fatalf("Test exit = %d, want %d: %v\n%s", got, status, err, out)
+			}
+			const wantOutput = "test stdout\ntest stderr\n"
+			if string(out) != wantOutput {
+				t.Errorf("job output = %q, want %q", out, wantOutput)
+			}
+			if got := readPolicyFile(t, dir, "macos-test.log"); got != wantOutput {
+				t.Errorf("saved log = %q, want %q", got, wantOutput)
+			}
+		})
 	}
 }
 
@@ -1721,10 +1787,14 @@ const (
 	bazelCacheKeyPrefix = "bazel-repo-v4-${{ runner.os }}-"
 	bazelCacheKey       = bazelCacheKeyPrefix + "${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock') }}"
 	bazelCachePath      = "${{ runner.temp }}/bazel-ci-cache"
-	// Save only from a push to main that missed the exact key: the content is
-	// fixed by the key, so re-saving every push only churns the quota.
-	bazelCacheSaveIf = "${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && " +
-		"steps.bazel.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}"
+	// The default branch seeds caches that its PRs can restore. This fork's
+	// main is a separate upstream mirror, outside dc-use's cache scope.
+	bazelCacheTrustedPush = "github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || " +
+		"(github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main'))"
+	bazelCacheSaveIf = "${{ always() && " + bazelCacheTrustedPush + " && " +
+		"steps.bazel.outcome == 'success' && steps.test.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}"
+	bazelBinCacheSaveIf = "${{ always() && " + bazelCacheTrustedPush + " && " +
+		"steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}"
 )
 
 // bazel.yml's jobs: the rbe job that decides the execution mode, the
@@ -1989,7 +2059,7 @@ var bazelAdvisoryLanes = map[string]string{
 // caller passes integration: "off" (pr.yml and bazel-farm.yml pass "on"). A
 // string input: on push and dispatch it is null, and null != 'off', so the
 // lane keeps running on main.
-const bazelIntegIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' }}"
+const bazelIntegIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' }}"
 
 // bazelServerStorageIf: like bazelIntegIf, bazel-server-storage honors the
 // `integration` input (an explicit "off" skips it too, gastownhall/beads
@@ -1999,13 +2069,13 @@ const bazelIntegIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outp
 // there bazel-dolt-int runs this tier instead (item 5 A2,
 // bazel_dolt_int_test.go). The job's actual if adds the caller's dolt-tiers
 // switch, as every Dolt-tier lane's does (withDoltTiers).
-const bazelServerStorageIf = "${{ needs.rbe.outputs.enabled == 'true' && needs.rbe.outputs.mode != 'remote' && inputs.integration != 'off' }}"
+const bazelServerStorageIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') && needs.rbe.outputs.mode != 'remote' && inputs.integration != 'off' }}"
 
 // bazelCmdDoltMemberIf: bazel-cmd-dolt's pre-union rule (bazelIntegIf) minus
 // mode remote, where bazel-dolt-int runs this tier instead (item 5 A2,
 // bazel_dolt_int_test.go); its actual if adds the dolt-tiers switch
 // (withDoltTiers).
-const bazelCmdDoltMemberIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' && needs.rbe.outputs.mode != 'remote' }}"
+const bazelCmdDoltMemberIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true' || needs.rbe.outputs.mode == 'cache') && inputs.integration != 'off' && needs.rbe.outputs.mode != 'remote' }}"
 
 // F3: package-mcp and package-npm's if. Unlike every other lane's, it does
 // not read the rbe job's outputs at all - only the caller's package-gates
@@ -2211,7 +2281,7 @@ func TestBazelWorkflowJobsAndExecutionMode(t *testing.T) {
 	// on a GitHub-hosted runner, for tests the Go jobs already run there)
 	// skip unless remote.
 	const wantIf = "${{ needs.rbe.outputs.mode != 'skip' }}"
-	const wantRemoteOnlyIf = "${{ needs.rbe.outputs.enabled == 'true' }}"
+	const wantRemoteOnlyIf = "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') }}"
 	gate := "needs.rbe.outputs.mode == 'remote' && "
 	// The package gates' setup-bazel (mode remote only, see
 	// bazelPackageRunsOn): the secrets, never a fork certificate.
@@ -2269,6 +2339,7 @@ func TestBazelWorkflowJobsAndExecutionMode(t *testing.T) {
 		if bazelPackageJobs[name] {
 			wantJobRunsOn, wantJobIf, wantJobSetupEnv = bazelPackageRunsOn[name], bazelPackageGatesIf, wantPackageSetupEnv
 		} else if bazelRemoteOnlyJobs[name] {
+			wantJobRunsOn = bazelFullLocalRunsOn
 			wantJobIf = wantRemoteOnlyIf
 			if name == bazelServerJobName {
 				// Remote-only like bazel-embedded/bazel-proxied, but also
@@ -2433,7 +2504,7 @@ func TestSameRepoBlacksmithRunners(t *testing.T) {
 		// is cheap enough to size at 2 vCPU per spec-f7.md §2.2) and moves
 		// to Blacksmith for same-repo PRs/merge_group only; forks,
 		// Dependabot and push stay on ubuntu-latest.
-		"docs-mintlify.yml": {"broken-links": strings.Replace(sameRepoBlacksmith2vcpu, "github.repository == 'gastownhall/beads' && ", "", 1)},
+		"docs-mintlify.yml": {"broken-links": sameRepoBlacksmith2vcpu},
 		// main.yml's push-to-main-only jobs. Tracked here so the "no other
 		// Blacksmith label leaks" sweep below also covers main.yml.
 		"main.yml": {
@@ -2636,18 +2707,25 @@ func TestPRCIGateFastChecksTokens(t *testing.T) {
 	}
 
 	// The migration step runs only the delta half (checks C, D and E) of
-	// check-migration-hygiene.sh against the PR's base; the tree half is
-	// //scripts/repochecks:migration_hygiene_test.
+	// check-migration-hygiene.sh; the tree half is
+	// //scripts/repochecks:migration_hygiene_test. Its base is the .beads
+	// guard's: origin/<base branch> on pull_request, the queue's base commit
+	// on merge_group. pull_request.base.sha stays behind when the base
+	// branch moves, and a diff from it charges the pull request with the
+	// base branch's own migration changes (#6588;
+	// TestMergeQueueMigrationHygieneBase runs the step on that shape).
 	migrationHygiene := job.step(t, "Run migration hygiene checks")
-	const wantBaseSHA = "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
-	if migrationHygiene.Env["BASE_SHA"] != wantBaseSHA {
-		t.Errorf("fast-checks migration-hygiene step env BASE_SHA = %q, want %q", migrationHygiene.Env["BASE_SHA"], wantBaseSHA)
+	if _, ok := migrationHygiene.Env["BASE_SHA"]; ok {
+		t.Errorf("fast-checks migration-hygiene step sets env BASE_SHA = %q; the run script derives the base", migrationHygiene.Env["BASE_SHA"])
+	}
+	if migrationHygiene.Env["MERGE_GROUP_BASE_SHA"] != "${{ github.event.merge_group.base_sha }}" ||
+		!strings.Contains(migrationHygiene.Run, `base="${MERGE_GROUP_BASE_SHA:-origin/${GITHUB_BASE_REF:-main}}"`) ||
+		!strings.Contains(migrationHygiene.Run, `BASE_SHA="$base" ./scripts/check-migration-hygiene.sh`) ||
+		strings.Contains(migrationHygiene.Run, "${{") || strings.Contains(fmt.Sprint(migrationHygiene.Env), "pull_request.base.sha") {
+		t.Errorf("fast-checks migration-hygiene step must diff merge_group.base_sha (merge queue) or origin/$GITHUB_BASE_REF (pull_request), never pull_request.base.sha, without interpolating expressions: env %v\n%s", migrationHygiene.Env, migrationHygiene.Run)
 	}
 	if migrationHygiene.Env["MIGRATION_HYGIENE_SCOPE"] != "delta" {
 		t.Errorf("fast-checks migration-hygiene step MIGRATION_HYGIENE_SCOPE = %q, want delta", migrationHygiene.Env["MIGRATION_HYGIENE_SCOPE"])
-	}
-	if migrationHygiene.Run != "./scripts/check-migration-hygiene.sh" {
-		t.Errorf("fast-checks migration-hygiene step run = %q", migrationHygiene.Run)
 	}
 }
 
@@ -2665,6 +2743,7 @@ func TestPRPolicyChecksRunAsBazelTargets(t *testing.T) {
 		{"scripts/repochecks/BUILD.bazel", "build_tags_test", `"scripts/check-build-tags.sh"`, ""},
 		{"scripts/repochecks/BUILD.bazel", "workflow_tags_test", `"$(rlocationpath //scripts/checkworkflowtags)"`, ""},
 		{"scripts/repochecks/BUILD.bazel", "go_install_guidance_test", `"scripts/check-go-install-guidance.sh"`, ""},
+		{"scripts/repochecks/BUILD.bazel", "legacy_repo_refs_test", `"scripts/check-legacy-repo-refs.sh"`, ""},
 		{"scripts/repochecks/BUILD.bazel", "winget_portable_alias_test", `"scripts/check-winget-portable-alias.sh"`, ""},
 		{"scripts/repochecks/BUILD.bazel", "migration_hygiene_test", `"MIGRATION_HYGIENE_SCOPE": "tree"`, ""},
 		{"scripts/repochecks/BUILD.bazel", "fmt_test", `"scripts/ci/fmt-check.sh"`, ""},
@@ -2885,6 +2964,7 @@ func TestBazelLaneIsGated(t *testing.T) {
 	wantCallOutputs := map[string]string{
 		"rbe-enabled": "${{ jobs." + bazelRBEJobName + ".outputs.enabled }}",
 		"rbe-mode":    "${{ jobs." + bazelRBEJobName + ".outputs.mode }}",
+		"full-local":  "${{ jobs." + bazelRBEJobName + ".outputs.full-local }}",
 		// What the call ran: the Dolt-tier lanes or not
 		// (TestBazelDoltTiersInput, bazel-gate.sh's cross-check).
 		"dolt-tiers": bazelDoltTiersOutput,
@@ -3063,7 +3143,7 @@ func TestBazelLaneIsGated(t *testing.T) {
 		t.Errorf("ci-gate needs = %v, want bazel", gate.Needs)
 	}
 	// Plus the remote-execution check (TestPRGateRequiresRemoteBazelLanes).
-	wantBazelIDs := []string{bazelAggregateGateID, bazelRemoteGateID}
+	wantBazelIDs := []string{bazelAggregateGateID, bazelExecutionGateID}
 	for lane, id := range bazelLaneGateIDs {
 		// F3: package-mcp/package-npm's ids (PACKAGE_MCP, PACKAGE_NPM) do not
 		// follow the "BAZEL" naming convention the prefix filter below
@@ -3122,6 +3202,7 @@ func TestBazelLaneIsGated(t *testing.T) {
 		"BAZEL_CALL":        "${{ needs.bazel.result }}",
 		"BAZEL_RBE_MODE":    "${{ needs.bazel.outputs.rbe-mode }}",
 		"BAZEL_RBE_ENABLED": "${{ needs.bazel.outputs.rbe-enabled }}",
+		"BAZEL_FULL_LOCAL":  "${{ needs.bazel.outputs.full-local }}",
 	} {
 		if evaluate.Env[key] != want {
 			t.Errorf("ci-gate env %s = %q, want %q", key, evaluate.Env[key], want)
@@ -3235,7 +3316,7 @@ func bazelLaneRunModes(t *testing.T, lane, ifExpr string, with map[string]string
 	switch ifExpr {
 	case "${{ needs.rbe.outputs.mode != 'skip' }}":
 		return map[string]bool{"remote": true, "fork-ro": true, "fork-rw": true, "cache": true, "local": true}
-	case "${{ needs.rbe.outputs.enabled == 'true' }}":
+	case "${{ (needs.rbe.outputs.enabled == 'true' || needs.rbe.outputs.full-local == 'true') }}":
 		return map[string]bool{"remote": true, "fork-ro": true, "fork-rw": true}
 	case bazelDoltMemberIf:
 		// The dolt-server tier's own job, where bazel-dolt-race does not run
@@ -3308,6 +3389,7 @@ type bazelGateScenario struct {
 	name          string
 	event         string
 	mode, enabled string            // the call's rbe-mode / rbe-enabled outputs
+	fullLocal     string            // the decision to run all tiers locally
 	call          string            // needs.bazel.result
 	outputs       map[string]string // the jobs' result outputs ("" = not reported)
 	// Non-Bazel needs' results that differ from success.
@@ -3400,6 +3482,11 @@ func runPRGateStep(t *testing.T, step ciWorkflowStep, sc bazelGateScenario) (boo
 			got = sc.mode
 		case m[3] == "rbe-enabled":
 			got = sc.enabled
+		case m[3] == "full-local":
+			got = "false"
+			if sc.fullLocal != "" {
+				got = sc.fullLocal
+			}
 		default:
 			// The call's output as GitHub evaluates it over the jobs'
 			// results (a union lane's members read its result first) and
@@ -3424,7 +3511,7 @@ func runPRGateStep(t *testing.T, step ciWorkflowStep, sc bazelGateScenario) (boo
 // pr.yml's actual gate step red, whatever the aggregate says; a missing or
 // inconsistent mode, or an aggregate failure no lane explains, turns it red;
 // and a mode that did not execute the lanes on rbe-west (skip, local, cache)
-// is red even when everything that ran passed (BAZEL_REMOTE).
+// is red even when everything that ran passed (BAZEL_EXECUTION).
 func TestBazelGateSimulation(t *testing.T) {
 	requireHostTool(t, "bash")
 	root := sourceRepoRoot(t)
@@ -3545,10 +3632,10 @@ func TestBazelGateSimulation(t *testing.T) {
 			scFlags := func(name, call string, outputs map[string]string, flags map[string]string, pass bool, mention string) {
 				// The lanes are the Linux Go test tiers' only run: a mode that
 				// executed nothing on rbe-west is red whatever else holds
-				// (BAZEL_REMOTE, TestPRGateRequiresRemoteBazelLanes).
+				// (BAZEL_EXECUTION, TestPRGateRequiresRemoteBazelLanes).
 				if !bazelRemoteModes[mode] {
 					if pass || mention == "" {
-						mention = bazelRemoteGateID
+						mention = bazelExecutionGateID
 					}
 					pass = false
 				}
@@ -3885,11 +3972,16 @@ func TestBazelWorkflowActionsArePinned(t *testing.T) {
 				t.Errorf("%s setup-go cache = %q, want false", file, step.With["cache"])
 			}
 			if family == cacheSaveActionFamily && file != bazelWorkflowName+" "+bazelJobName {
-				t.Errorf("%s step %q saves a cache; only %s's push-to-main step may", file, step.Name, bazelJobName)
+				t.Errorf("%s step %q saves a cache; only %s's trusted-push steps may", file, step.Name, bazelJobName)
 			}
 		}
 		for _, step := range list {
 			if strings.Contains(step.Run, "apt-get") {
+				// This fork provisions the remote workers' prerequisites on
+				// its local runner. The dedicated test bounds every apt call.
+				if file == bazelWorkflowName+" "+bazelProxiedJobName && step.Name == "Set up local proxied test dependencies" {
+					continue // TestForkLocalProxiedPrerequisites
+				}
 				t.Errorf("%s step %q runs apt-get; bound it (see ci_workflow_apt_get_timeout_test.go) or drop it", file, step.Name)
 			}
 		}
@@ -3898,9 +3990,9 @@ func TestBazelWorkflowActionsArePinned(t *testing.T) {
 
 // The runner cache holds only content fixed by .bazelversion,
 // MODULE.bazel and MODULE.bazel.lock (the repository cache), so it is keyed
-// on exactly that and written only by a push to main that missed the key; it
-// never holds the generated rc or credentials. Beside it, bazel-test saves
-// setup-bazel's checked Bazelisk and Bazel binaries
+// on exactly that and written only by a trusted push that missed the key
+// and passed the core test; it never holds the generated rc or credentials.
+// Beside it, bazel-test saves setup-bazel's checked Bazelisk and Bazel binaries
 // (TestSetupBazelBinariesComeFromAVerifiedCacheEntry); nothing else saves.
 func TestBazelWorkflowCacheTopology(t *testing.T) {
 	job := readCIWorkflow(t, bazelWorkflowName).job(t, bazelJobName)
@@ -3949,6 +4041,69 @@ func TestBazelWorkflowCacheTopology(t *testing.T) {
 	}
 	if secret := writer.Env["BAZEL_CI_SECRET_DIR"]; !strings.HasPrefix(secret, "${{ runner.temp }}/") || strings.HasPrefix(secret, bazelCachePath) {
 		t.Errorf("rc writer BAZEL_CI_SECRET_DIR = %q; want a runner.temp directory outside the cached %q", secret, bazelCachePath)
+	}
+
+	binSave := job.step(t, "Save Bazelisk and Bazel")
+	for _, owner := range []struct {
+		name, repo, ref string
+		writes          bool
+	}{
+		{"fork integration", "marlon-costa-dc/beads", "refs/heads/dc-use", true},
+		{"fork mirror", "marlon-costa-dc/beads", "refs/heads/main", false},
+		{"fork feature", "marlon-costa-dc/beads", "refs/heads/feature", false},
+		{"fork tag", "marlon-costa-dc/beads", "refs/tags/dc-use", false},
+		{"upstream main", "gastownhall/beads", "refs/heads/main", true},
+		{"upstream dc-use", "gastownhall/beads", "refs/heads/dc-use", false},
+		{"other fork main", "other/beads", "refs/heads/main", true},
+		{"other fork dc-use", "other/beads", "refs/heads/dc-use", false},
+	} {
+		t.Run(owner.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, event, setup, test, repoHit, binHit string
+				repo, bin                                 bool
+			}{
+				{"miss", "push", "success", "success", "", "", true, true},
+				{"non-exact hits", "push", "success", "success", "false", "false", true, true},
+				{"exact hits", "push", "success", "success", "true", "true", false, false},
+				{"repository hit", "push", "success", "success", "true", "false", false, true},
+				{"binary hit", "push", "success", "success", "false", "true", true, false},
+				{"test failure", "push", "success", "failure", "false", "false", false, true},
+				{"test cancelled", "push", "success", "cancelled", "false", "false", false, true},
+				{"test skipped", "push", "success", "skipped", "false", "false", false, true},
+				{"test missing", "push", "success", "", "false", "false", false, true},
+				{"setup failure", "push", "failure", "success", "false", "false", false, false},
+				{"setup cancelled", "push", "cancelled", "success", "false", "false", false, false},
+				{"setup skipped", "push", "skipped", "success", "false", "false", false, false},
+				{"setup missing", "push", "", "success", "false", "false", false, false},
+				{"PR", "pull_request", "success", "success", "false", "false", false, false},
+				{"PR target", "pull_request_target", "success", "success", "false", "false", false, false},
+				{"dispatch", "workflow_dispatch", "success", "success", "false", "false", false, false},
+				{"merge group", "merge_group", "success", "success", "false", "false", false, false},
+				{"schedule", "schedule", "success", "success", "false", "false", false, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := map[string]string{
+						"github.repository":                 owner.repo,
+						"github.ref":                        owner.ref,
+						"github.event_name":                 tc.event,
+						"steps.bazel.outcome":               tc.setup,
+						"steps.test.outcome":                tc.test,
+						"steps.bazel.outputs.cache-hit":     tc.repoHit,
+						"steps.bazel.outputs.bin-cache-hit": tc.binHit,
+					}
+					// always() is true even after a failed or cancelled step.
+					for _, check := range []struct {
+						step ciWorkflowStep
+						want bool
+					}{{save, owner.writes && tc.repo}, {binSave, owner.writes && tc.bin}} {
+						expr := strings.ReplaceAll(check.step.If, "always()", "true")
+						if got := evalRRCIf(t, expr, ctx); got != check.want {
+							t.Errorf("%s runs = %t, want %t for %v", check.step.Name, got, check.want, ctx)
+						}
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -4534,8 +4689,9 @@ func TestBazelDoltServerTiers(t *testing.T) {
 		// every lane job ahead of the result recorder. +1: the remote repo
 		// contents cache reader (TestBazelRRCReadSteps). +2: the Bazel
 		// profile prepare/upload steps (TestBazelProfileArtifactStepsAreSafeAndBounded).
-		{bazelProxiedJobName, "doltserver-proxied", "bazel-proxied-testlogs", 13},
-		// One more than bazel-proxied: a "Shard balance" step (rbe-ci-cost-
+		// Proxied also provisions its dependencies for full-local execution.
+		{bazelProxiedJobName, "doltserver-proxied", "bazel-proxied-testlogs", 14},
+		// Server storage instead has a "Shard balance" step (rbe-ci-cost-
 		// latency-study.md recommendation 4), since this is the tier whose
 		// last shard has trailed the rest by 4.3-4.5 min in 2 of 8 runs.
 		{bazelServerJobName, "doltserver-integration", "bazel-server-storage-testlogs", 14},
@@ -4546,7 +4702,7 @@ func TestBazelDoltServerTiers(t *testing.T) {
 		}
 		assertBazelTierStep(t, job, c.job, c.config)
 		if n := len(job.Steps); n != c.wantSteps {
-			t.Errorf("%s has %d steps, want %d (checkout, the rrc reader, setup-bazel, the flaky query, the tier, check_testcases.py, check_shard_coverage.py, [shard_budget.py,] log upload, CI analytics summary, CI analytics upload, profile prepare, profile upload, result recorder)", c.job, n, c.wantSteps)
+			t.Errorf("%s has %d steps, want %d (checkout, [local prerequisites,] the rrc reader, setup-bazel, the flaky query, the tier, check_testcases.py, check_shard_coverage.py, [shard_budget.py,] log upload, CI analytics summary, CI analytics upload, profile prepare, profile upload, result recorder)", c.job, n, c.wantSteps)
 		}
 		logs := job.step(t, "Upload test logs")
 		if logs.If != "${{ failure() && steps.test.outcome != 'skipped' }}" || logs.With["name"] != c.logs || !strings.HasPrefix(logs.Uses, "actions/upload-artifact@") {
@@ -5159,9 +5315,10 @@ func TestBazelRBEJobDecidesOnce(t *testing.T) {
 			bazelRBEJobName, job.Needs, job.If, job.RunsOn, job.Env, wantRBERunsOn)
 	}
 	wantOutputs := map[string]string{
-		"enabled": "${{ steps.decide.outputs.enabled }}",
-		"mode":    "${{ steps.decide.outputs.mode }}",
-		"tier":    "${{ steps.decide.outputs.tier }}",
+		"enabled":    "${{ steps.decide.outputs.enabled }}",
+		"mode":       "${{ steps.decide.outputs.mode }}",
+		"full-local": "${{ steps.decide.outputs.full-local }}",
+		"tier":       "${{ steps.decide.outputs.tier }}",
 		// The remote repo contents cache's switch, from decide's mode
 		// (TestBazelRRCModeStep).
 		"rrc": "${{ steps.rrc.outputs.rrc }}",
@@ -5207,6 +5364,7 @@ func TestBazelRBEJobDecidesOnce(t *testing.T) {
 	for name, want := range map[string]string{
 		"rbe-enabled": "${{ jobs.rbe.outputs.enabled }}",
 		"rbe-mode":    "${{ jobs.rbe.outputs.mode }}",
+		"full-local":  "${{ jobs.rbe.outputs.full-local }}",
 	} {
 		if got := doc.On.WorkflowCall.Outputs[name].Value; got != want {
 			t.Errorf("workflow_call output %s = %q, want %q", name, got, want)
@@ -5343,7 +5501,7 @@ func TestBazelRBEJobDecidesOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]string{"mode": c.mode, "enabled": c.enabled, "tier": c.tier}
+			want := map[string]string{"mode": c.mode, "enabled": c.enabled, "tier": c.tier, "full-local": "false"}
 			if !reflect.DeepEqual(out, want) {
 				t.Errorf("outputs = %v, want %v", out, want)
 			}
@@ -5379,7 +5537,7 @@ func TestBazelRBEJobDecidesOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := map[string]string{"mode": "local", "enabled": "false", "tier": ""}; !reflect.DeepEqual(out, want) {
+			if want := map[string]string{"mode": "local", "enabled": "false", "tier": "", "full-local": "false"}; !reflect.DeepEqual(out, want) {
 				t.Errorf("outputs = %v, want %v", out, want)
 			}
 			if log != "" {
@@ -5941,8 +6099,8 @@ func TestBazelAutofixWorkflowSecurity(t *testing.T) {
 				if want := appTokenActionSHA; sha != want {
 					t.Errorf("step %q uses %q; want actions/create-github-app-token@%s", step.Name, step.Uses, want)
 				}
-				if step.If != "github.event.workflow_run.head_repository.full_name == github.repository" {
-					t.Errorf("app-token step if = %q, want the same-repo check (no token we hold can push to a fork)", step.If)
+				if step.If != "steps.patch.outputs.found == 'true' && github.event.workflow_run.head_repository.full_name == github.repository" {
+					t.Errorf("app-token step if = %q, want a real patch and the same-repo check (no token we hold can push to a fork)", step.If)
 				}
 				want := map[string]string{
 					"app-id":              "${{ secrets.AUTOFIX_APP_ID }}",

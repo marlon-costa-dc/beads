@@ -1,9 +1,11 @@
 # Security Policy
 
+<!-- Factual documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. Disclosure, response SLA, and support policy retained. -->
+
 ## Reporting Security Issues
 
 If you discover a security vulnerability in bd, please report it privately
-through GitHub: open this repository's **Security** tab and choose
+through GitHub: open the upstream `gastownhall/beads` **Security** tab and choose
 **Report a vulnerability**
 ([direct link](https://github.com/gastownhall/beads/security/advisories/new)).
 Only the maintainers can see the report. Please don't open a public issue,
@@ -27,7 +29,7 @@ not download or run them.**
 
 How to stay safe:
 
-- **Official builds and releases come only from this repository's
+- **Official upstream builds and releases come only from the upstream
   [Releases](https://github.com/gastownhall/beads/releases) page** and the project's documented install
   instructions. Maintainers will never ask you to download a zip or executable
   posted in an issue, pull request, or discussion comment.
@@ -47,27 +49,52 @@ the attachment to GitHub Support so it can be taken down.
 
 ### Database Security
 
-bd stores issue data locally in a Dolt database (`.beads/dolt/`), which is gitignored.
+Local backends store issue data in a gitignored Dolt database:
+`.beads/embeddeddolt/` in embedded mode, or `.beads/dolt/` in server mode.
+An HTTP workspace uses the database behind its configured `bd serve` endpoint.
 
 **Important**:
 - Do not store sensitive information (passwords, API keys, secrets) in issue descriptions or metadata
-- Issue data is committed to git and will be visible to anyone with repository access
+- Dolt pushes, shared servers, and committed exports expose issue data to
+  everyone with access to those destinations; gitignoring the local database
+  does not protect data you publish separately
 - bd does not encrypt data at rest (it's a local development tool)
 - The `.beads/` directory contains server state files (PID, port) and should have restrictive permissions (0700) to prevent other local users from tampering with process lifecycle
 
 ### Git Workflow Security
 
-- bd uses standard git operations (no custom protocols)
-- Export/import operations read and write local files only
-- No network communication except through git and the Dolt dependency (see Network & Privacy below)
+- Repository integration uses git; database replication uses Dolt remotes
+- JSONL exports and imports are plaintext files or streams; protect their
+  destinations and any copies committed to git
+- HTTP workspaces, tracker integrations, and configured online features can
+  make network requests independently of git and Dolt (see Network & Privacy below)
 - Git hooks (if used) run with your local user permissions
 
 ### Network & Privacy
 
-Beads is local-first — the beads codebase itself contains no telemetry,
-analytics, or outbound network calls.
+Beads supports local storage, but it is not a network-free application.
+HTTP-backed workspaces contact `bd serve`, tracker sync contacts the selected
+tracker's API, and configured AI features can call their model provider.
 
-However, the **Dolt** database engine (a beads dependency) collects usage
+There are three separate metrics controls:
+
+- **Beads command-usage metrics** are enabled by default, subject to the
+  user's saved preference and the macOS configuration checks. Events contain
+  the command name, bd version, OS platform, and a machine-derived distinct
+  ID, and are queued under `~/.beads/eventsData` for upload to
+  `https://gastownhall-eventsapi.com/mp/collect` by default. Run
+  `bd metrics off` to save an opt-out, or set `BD_DISABLE_METRICS=1` in your
+  shell. `DO_NOT_TRACK=1` also opts out unless `BD_DISABLE_METRICS` explicitly
+  overrides it. See the [metrics FAQ](docs/reference/faq.md#does-bd-collect-usage-metrics)
+  and [configuration reference](docs/reference/configuration.md).
+- **OpenTelemetry** is a separate opt-in: `BD_OTEL_ENABLED=true` or a legacy
+  `BD_OTEL_*` selector activates it. `OTEL_SDK_DISABLED=true` disables it.
+  Metrics can be exported to your configured OTLP HTTP endpoint; see
+  [Observability](docs/reference/observability.md).
+- **Dolt usage metrics** belong to the database engine and use its own
+  controls below. Disabling one metrics system does not disable the others.
+
+The **Dolt** database engine (a beads dependency) collects usage
 metrics by default, contacting `doltremoteapi.dolthub.com` even when no
 remotes are configured.
 
@@ -81,8 +108,9 @@ dolt config --global --add metrics.disabled true
 export DOLT_DISABLE_EVENT_FLUSH=1
 ```
 
-To verify, block `doltremoteapi.dolthub.com` in your firewall or DNS — beads
-continues working normally with no degradation.
+Verify the opt-out with network monitoring. Firewall or DNS rules must also
+account for the Dolt remotes and other online features your workflow uses;
+blocking a metrics endpoint is not a guarantee that all beads networking is off.
 
 ### Tracker Integration Trust Model
 
@@ -95,14 +123,24 @@ When syncing with external trackers (GitHub Issues, Jira, Linear, GitLab, Azure 
 - External issue identifiers are validated before use in SQL queries
 
 **Credential handling:**
-- Tracker API tokens stored in beads config (`bd config set`) are **plaintext** in the Dolt database
+- Recognized tracker secret keys set with `bd config set` are routed to local
+  `config.yaml`, not the replicated database. They remain **plaintext** there;
+  writing them to a git-tracked file is refused unless explicitly overridden.
+  Older databases can still contain leaked secret rows: unset them and rotate
+  any credential already shared. See
+  [where secrets live](docs/reference/configuration.md#security-where-secrets-live).
 - Prefer platform-native authentication when available (`gh auth`, `glab auth`, Azure CLI) — these use the platform's secure credential store
 - Never store tokens in environment variables in shared environments
 - Tokens are scoped to the permissions you grant — use minimal required scopes
 
 **Sync security model:**
-- Sync is always **user-initiated** — no background daemons, no inbound webhooks, no listening ports
-- No data is sent to external trackers unless the user explicitly runs a sync command such as `bd dolt push`
+- Tracker sync runs when invoked, directly or through automation you configure;
+  for example, `bd github sync` contacts GitHub. `bd dolt push` instead
+  replicates the database to its Dolt remote.
+- `bd serve` explicitly starts an HTTP listener, and server-mode storage uses
+  a Dolt SQL listener. HTTP-backed commands contact their configured server
+  during ordinary reads and writes; the metrics uploader above can run in
+  the background independently of tracker sync.
 - Conflict resolution strategies are deterministic and auditable via Dolt history
 
 **Content safety for AI agents:**
@@ -115,17 +153,21 @@ When syncing with external trackers (GitHub Issues, Jira, Linear, GitLab, Azure 
 
 bd uses parameterized SQL queries to prevent SQL injection. However:
 - Do not pass untrusted input directly to `bd` commands
-- Issue IDs are validated against the pattern `^[a-z0-9-]+$`
+- Issue IDs include hash, numeric, and hierarchical forms such as `bd-a3f8.1`;
+  do not assume that only lowercase letters, digits, and hyphens are valid
 - File paths are validated before reading/writing
 
 ### Dependency Security
 
-bd has minimal dependencies:
+The dependency graph includes:
 - Go standard library
 - Dolt (version-controlled SQL database)
 - Cobra CLI framework
 
-All dependencies are pinned via `go.sum` and verified with `go mod verify`. Renovate (or Dependabot) monitors for known vulnerabilities. Run `go mod verify` locally to check integrity.
+Go module requirements are recorded in `go.mod`, with checksums in `go.sum`;
+`go mod verify` checks downloaded module integrity. Dependabot is configured
+to propose dependency updates. Integrity verification is not a vulnerability
+scan; follow the repository's native dependency and validation gates.
 
 ## Supported Versions
 
@@ -136,7 +178,8 @@ We provide security updates for:
 | main    | :white_check_mark: |
 | < 1.0   | :x:                |
 
-Once version 1.0 is released, we will support the latest major version and one previous major version.
+For releases from 1.0 onward, the support policy is the latest major version
+and one previous major version, subject to the pre-1.0 exclusion above.
 
 ## Best Practices
 
@@ -150,8 +193,15 @@ Once version 1.0 is released, we will support the latest major version and one p
 
 - bd is designed for **development/internal use**, not production secret management
 - Issue data is stored in plain text in the Dolt database
-- No built-in encryption or access control (relies on filesystem permissions)
-- No audit logging beyond git history
+- Local data is not encrypted by bd; protect the filesystem and remote
+  storage. `bd serve` supports shared bearer tokens, but not per-user or
+  per-issue authorization. Loopback is unauthenticated by default; binding
+  beyond it requires a token file unless explicitly opting out with
+  `--insecure-no-auth`. See the [serve runbook](engdocs/SERVE_RUNBOOK.md).
+- Per-issue audit history and the optional
+  [events journal](docs/reference/events-journal.md) exist, but they are not
+  a tamper-proof security log. HTTP actor names are caller-asserted, and
+  journal retention can remove old records.
 
 For sensitive workflows, consider using bd only for non-sensitive task tracking.
 

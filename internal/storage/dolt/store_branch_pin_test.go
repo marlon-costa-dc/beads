@@ -1,6 +1,8 @@
 package dolt
 
 import (
+	"database/sql/driver"
+	"errors"
 	"testing"
 )
 
@@ -57,4 +59,44 @@ func TestPinStoreBranch_ReproducesStoreActiveBranch(t *testing.T) {
 	if pinnedBranch != storeBranch {
 		t.Fatalf("connection must report the store's active branch %q after pinStoreBranch, got %q", storeBranch, pinnedBranch)
 	}
+
+	t.Run("replacement_connection_keeps_fixture_branch", func(t *testing.T) {
+		const issueID = "pin-replacement"
+		createPerm(t, ctx, store, issueID)
+
+		conn, err := store.db.Conn(ctx)
+		if err != nil {
+			t.Fatalf("acquire fixture connection: %v", err)
+		}
+		defer conn.Close()
+		var originalID uint64
+		if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&originalID); err != nil {
+			t.Fatalf("query original connection ID: %v", err)
+		}
+		if err := conn.Raw(func(any) error { return driver.ErrBadConn }); !errors.Is(err, driver.ErrBadConn) {
+			t.Fatalf("discard fixture connection: got %v, want driver.ErrBadConn", err)
+		}
+
+		var replacementID uint64
+		var replacementBranch, database string
+		if err := store.db.QueryRowContext(ctx, "SELECT CONNECTION_ID(), active_branch(), DATABASE()").Scan(&replacementID, &replacementBranch, &database); err != nil {
+			t.Fatalf("query replacement connection: %v", err)
+		}
+		if replacementID == originalID {
+			t.Fatalf("connection was not replaced: ID is still %d", originalID)
+		}
+		if replacementBranch != storeBranch {
+			t.Fatalf("replacement connection must retain fixture branch %q, got %q", storeBranch, replacementBranch)
+		}
+		if database != testSharedDB {
+			t.Fatalf("replacement connection must retain database identity %q, got %q", testSharedDB, database)
+		}
+		issue, err := store.GetIssue(ctx, issueID)
+		if err != nil {
+			t.Fatalf("read fixture issue after reconnect: %v", err)
+		}
+		if issue == nil || issue.ID != issueID || issue.Title != "perm "+issueID {
+			t.Fatalf("fixture issue changed after reconnect: %+v", issue)
+		}
+	})
 }

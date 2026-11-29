@@ -3,6 +3,8 @@ title: FAQ
 description: Common questions about beads and how to use it effectively
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; MCP host prerequisite. */}
+
 ## General
 
 ### What is beads?
@@ -227,7 +229,9 @@ Both are instantiated workflows made of real beads. **Molecules** (`bd mol pour`
 - Faster execution
 - Universal across editors
 
-**Use MCP** when the CLI is unavailable (for example Claude Desktop). See [MCP Server](/integrations/mcp-server).
+**Use MCP** when the agent lacks direct shell access (for example Claude Desktop).
+The host running `beads-mcp` still needs the bd CLI installed. See
+[MCP Server](/integrations/mcp-server).
 
 ### How do I integrate with my editor?
 

@@ -3,6 +3,8 @@ title: Claude Code
 description: Wire beads into Claude Code with a SessionStart hook that primes context, using the CLI instead of MCP
 ---
 
+{/* Documentation revision: 1.2; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; CLI, MCP, bundled-skill boundaries, and context comparison. */}
+
 How to use beads with Claude Code.
 
 ## Setup
@@ -60,18 +62,23 @@ bd setup claude --check
 
 ## How It Works
 
-1. **Session starts** → `bd prime` injects ~1-2k tokens of context
+1. **Session starts** → `bd prime` injects workflow context and persistent memories
 2. **You work** → Use `bd` CLI commands directly
 3. **Session compacts** → SessionStart fires again and `bd prime` refreshes workflow context
 4. **Session ends** → `bd dolt push` syncs changes
 
 ### Why CLI + hooks instead of MCP?
 
-Context efficiency. MCP tool schemas can add 10-50k tokens to every request; `bd prime` adds ~1-2k tokens of workflow context - 10-50x less overhead, which means lower cost, lower latency, and better model attention. Prefer CLI + hooks in any environment with shell access; use the [MCP server](/integrations/mcp-server) only where the CLI is unavailable, such as Claude Desktop.
+CLI + hooks reuses the agent's shell tools and refreshes workflow guidance with `bd prime`, without adding a separate Beads MCP tool catalog. Actual context use depends on the client, workflow template, memories, and tool results; it does not establish a fixed cost, latency, or model-quality advantage. Prefer CLI + hooks in environments with shell access; use the [MCP server](/integrations/mcp-server) where the agent lacks direct shell access, such as Claude Desktop. The machine running `beads-mcp` still needs the bd CLI installed.
 
 ### Why not Claude Skills?
 
-Beads doesn't ship or require Claude Skills (`.claude/skills/`). `bd prime` already delivers the workflow context, and the workflow fits a simple command set (ready → create → update → close → sync). Skills are also Claude-specific, which would break beads' editor-agnostic approach - the same CLI works in Cursor, Windsurf, and every other shell-capable editor. You can create your own Skills on top of beads, but none are needed.
+The `bd setup claude` hook integration does not require a project-local
+`.claude/skills/` directory. `bd prime` delivers the workflow context for the
+same command set (ready → create → update → close → sync), and the CLI also
+works in Cursor, Windsurf, and other shell-capable editors. The optional
+[beads plugin](/integrations/claude-code-plugin) does bundle a skill alongside
+its commands and hooks. You can also create your own skills on top of beads.
 
 ## Essential Commands for Agents
 

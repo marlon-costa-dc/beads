@@ -3,6 +3,8 @@ title: Reference
 description: Lookup material — configuration, git integration, JSON contracts, observability, troubleshooting, and the FAQ.
 ---
 
+{/* Documentation revision: 1.1; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>; OpenTelemetry export scope. */}
+
 Lookup material for beads: the pages here specify contracts and edge cases
 rather than teach concepts (that's [How Beads Works](/core-concepts/index)).
 
@@ -22,8 +24,8 @@ rather than teach concepts (that's [How Beads Works](/core-concepts/index)).
   contract behind every `--json` flag.
 - [Events Journal](/reference/events-journal) — the durable, replayable record
   of committed mutations that external tooling tails, and its boundaries.
-- [Observability (OpenTelemetry)](/reference/observability) — traces and
-  metrics bd can emit, and how to point them at a collector.
+- [Observability (OpenTelemetry)](/reference/observability) — metrics exported
+  to an OTLP collector, local console traces, and exporter configuration.
 - [Troubleshooting](/reference/troubleshooting) — symptom-first fixes for
   common failures (deeper runbooks live in [Recovery](/recovery/index)).
 - [Antivirus False Positives](/reference/antivirus) — Windows AV heuristics

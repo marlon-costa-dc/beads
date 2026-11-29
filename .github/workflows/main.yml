@@ -32,7 +32,8 @@ jobs:
   # hang is still diagnosable rather than cut off by a bare job kill.
   test:
     name: Test (macOS)
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dc-use')
+    # The fork's PR workflow owns this suite before and after integration.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'gastownhall/beads'
     runs-on: ${{ github.repository == 'gastownhall/beads' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
     timeout-minutes: 45
     steps:

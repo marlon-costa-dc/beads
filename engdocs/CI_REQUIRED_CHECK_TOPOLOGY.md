@@ -1,11 +1,18 @@
 # Required Check Topology
 
-Status: aggregate gate jobs are implemented, and the default-branch ruleset
-requires both aggregates (see Current State). The aggregate-gate policy below remains maintainer
+Status: aggregate gate jobs are implemented, and the upstream default-branch
+ruleset requires both aggregates (see Current State). The aggregate-gate policy below remains maintainer
 context, but `.github/workflows/*.yml` and their structural tests are
 authoritative for current job membership and display names. Copied workflow
 wiring and rollout steps in this note describe the initial rollout, not the
 live topology.
+
+The upstream infrastructure, ruleset IDs, merge-queue deployment and `main`
+references below describe `gastownhall/beads`. They do not establish that
+those repository settings or private runners exist in this fork. The
+`marlon-costa-dc/beads` execution policy is [Fork Local Execution](#fork-local-execution);
+its `dc-use` integration branch and fast-forward-only `main` mirror are
+defined in [Fork operations](FORK_OPERATIONS.md).
 
 ## Problem
 
@@ -68,8 +75,12 @@ Current PR-related workflow names:
   "rbe-cache", GitHub-hosted runners; every lane's `runs-on` is Blacksmith
   in modes `remote` and `cache`); or `skip` while the `RBE_WEST_WORKERS`
   repo variable is unset) and exports it as the `rbe-mode` / `rbe-enabled`
-  outputs (`rbe-enabled` is `true` in `remote`, `fork-ro` and `fork-rw`);
-  every lane exports its
+  outputs (`rbe-enabled` is `true` in `remote`, `fork-ro` and `fork-rw`).
+  Only `marlon-costa-dc/beads` additionally exports `full-local: true`
+  with mode `local` and `rbe-enabled: false`, enabling every required local
+  tier (see [Fork Local Execution](#fork-local-execution)); other local
+  runs retain upstream's partial execution policy.
+  Every lane exports its
   `job.status` as an output named after the job (in mode `remote`, the
   `bazel-doltserver` and `bazel-proxied` outputs carry the `bazel-dolt-race`
   union job's status instead, see [dolt-race Union Lane](#dolt-race-union-lane);
@@ -87,22 +98,26 @@ Current PR-related workflow names:
   test tiers: the legacy jobs they mirrored in `pr.yml` and `pr-risk.yml`
   are retired (ga-96smfk.22; see
   [Legacy Tier Retirement](#legacy-tier-retirement-d2)), so the gate also
-  requires `BAZEL_REMOTE`: the call's mode must be `remote`, `fork-ro` or
-  `fork-rw`. `.github/scripts/bazel-gate.sh` reads the exported mode, never
-  the variable or the fork flag: mode `skip` allows every Bazel id to skip,
-  mode `cache` (`rbe=cache` dispatches) the remote-only `BAZEL_EMBEDDED`,
-  `BAZEL_PROXIED` and `BAZEL_SERVER_STORAGE`, mode `local` (`rbe=off`
-  dispatches, fork and Dependabot PRs while rbe-fork is closed, a fork
-  repository's own CI) those and `BAZEL_INTEGRATION`, and modes `remote`, `fork-ro` and `fork-rw` none;
-  on `pr.yml` the first three are red anyway through `BAZEL_REMOTE`.
+  requires `BAZEL_EXECUTION`: upstream calls must report mode `remote`,
+  `fork-ro` or `fork-rw`; this fork may instead report the explicit
+  `full-local: true` decision with mode `local` and `rbe-enabled: false`.
+  `.github/scripts/bazel-gate.sh` reads those exported decisions, never
+  re-derives them from the variable or fork flag. Mode `skip` allows every
+  Bazel id to skip; mode `cache` (`rbe=cache` dispatches) allows
+  `BAZEL_EMBEDDED`, `BAZEL_PROXIED` and `BAZEL_SERVER_STORAGE` to skip;
+  mode `local` without `full-local` also allows `BAZEL_INTEGRATION` and
+  `BAZEL_CMD_DOLT` to skip. Remote modes and full-local execution excuse
+  no execution-mode skips. On `pr.yml`, skip, cache and partial-local
+  execution remain red through `BAZEL_EXECUTION`.
   A lane that should run and fails, is cancelled, or reports no result fails
   the gate, and so does a missing or invalid mode.
   `bazel-integration` (`bazel test //... --config=integration`, the Bazel
   successor of `main.yml`'s former Linux integration shards) is required on every PR:
   `pr.yml` passes `integration: "on"` (policy-pinned), so it runs in modes
   `remote` (same-repo PRs) and `fork-ro`/`fork-rw` (fork and Dependabot PRs
-  while rbe-fork is open), and in mode `cache` (`rbe=cache` dispatches,
-  locally on the Blacksmith runner with the read-only cache), and a
+  while rbe-fork is open), in this fork's full-local execution, and in
+  mode `cache` (`rbe=cache` dispatches, locally on the Blacksmith runner
+  with the read-only cache), and a
   failure, cancellation or missing result turns the gate red. Its legacy
   twins still run only on push to `main`, so this lane is the only PR-time
   run of the full integration-tagged suite. In mode `cache` every action
@@ -111,9 +126,10 @@ Current PR-related workflow names:
   minutes warm, 3 to 5 for a `cmd/bd` change, and about 30 with the cache
   closed. Its step timeout (75 minutes) covers that cold local run with
   room to spare, and so also a remote cold compile plus the 1200 s
-  per-action cap (both policy-tested). Mode `local` (`rbe=off`; fork and
-  Dependabot PRs while rbe-fork is closed, red anyway through
-  `BAZEL_REMOTE`) skips it.
+  per-action cap (both policy-tested). This fork's full-local execution
+  has the larger explicit budgets below. Mode `local` without full-local
+  (`rbe=off`; fork and Dependabot PRs into upstream while rbe-fork is
+  closed, red anyway through `BAZEL_EXECUTION`) skips it.
   `scripts/ci_workflow_test.go` fails when a new `bazel.yml` job has neither
   a gate id nor an advisory entry.
   Runbook: if `main`'s Bazel BUILD files drift (every PR's Bazel lanes go
@@ -122,8 +138,9 @@ Current PR-related workflow names:
   2027-09-27; a partial secret set also fails every same-repo run), fix
   `main` (`make bazel-sync`) or renew the secrets. There is no legacy tier
   to fall back to: unsetting the `RBE_WEST_WORKERS` repo variable (mode
-  `skip`) turns `CI Gate / Required` red on every PR and merge group
-  (`BAZEL_REMOTE`), by design. If rbe-west closes the read-only cache (the
+  `skip`) turns `CI Gate / Required` red on upstream PRs and merge groups
+  (`BAZEL_EXECUTION`), by design. This fork's full-local decision uses no
+  upstream executor or cache credential. If rbe-west closes the read-only cache (the
   farm's kill switch; the client has none), runs in mode `cache`
   (`rbe=cache` dispatches) execute locally. If it
   is slow rather than closed, each lookup gives up after `fork-cache`'s
@@ -237,6 +254,90 @@ be up to date (strict off). Both workflows are merge-queue ready (see
 step. The ruleset applies to the default branch only: PRs into
 `release/**` run both workflows (and the Bazel lane), but neither gate is
 enforced there.
+
+## Fork Local Execution
+
+Fork policy revision: 1.4 — 2026-11-28 — Marlon Costa
+<marlon.costa@datacosmos.com.br>.
+
+Only runs whose `GITHUB_REPOSITORY` is `marlon-costa-dc/beads` receive
+`full-local: true` from `bazel.yml`'s `rbe` decision. The mode remains
+`local`, and `rbe-enabled` remains `false`: this is explicit execution on
+GitHub-hosted runners, without upstream RBE or cache credentials. PRs
+from this fork into `gastownhall/beads` still follow upstream's RBE
+policy because their workflow repository is upstream.
+
+`PR` and `PR Risk` also trigger on pushes to `dc-use`, with the same
+platform complement their upstream `main` push runs select. `Bazel` already
+owns the Linux push tiers on both integration branches, so the `PR` push
+does not call it a second time. Package gates retain their PR/merge-group
+owner. The fork's broad macOS and Windows-small suites have one workflow
+owner: `PR`, on pull requests and integration pushes. `Main`'s native jobs
+remain restricted to upstream `main` pushes.
+
+For this exact fork, `CI Gate / Required` adds `TEST_MACOS` and
+`TEST_WINDOWS_SMALL` from the native jobs' actual `needs.*.result` values.
+They are required on PRs and pushes, without success or skipped fallbacks.
+The same platform-off merge-group scope may excuse `skipped`; failure,
+cancellation and a missing result still fail. Upstream aggregate membership,
+native test commands, selected suites and timeouts are unchanged.
+
+The base local lanes (`bazel-test`, `bazel-pure`, `bazel-release-cross`
+and `bazel-doltserver`) continue to run. Full-local also runs the five
+lanes that partial-local execution omits, with unchanged test targets,
+configs and shard manifests. Cold builds and sequential shard waves have
+explicit larger budgets:
+
+| Lane | Bazel config | Test-step timeout | Job timeout |
+|---|---|---|---|
+| `bazel-embedded` | `embedded` | 270 minutes | 300 minutes |
+| `bazel-integration` | `integration` | 165 minutes | 180 minutes |
+| `bazel-proxied` | `doltserver-proxied` | 165 minutes | 180 minutes |
+| `bazel-server-storage` | `doltserver-integration` | 165 minutes | 180 minutes |
+| `bazel-cmd-dolt` | `doltserver-cmd` | 165 minutes | 180 minutes |
+
+Upstream's timeouts and remote union lanes are unchanged. A timeout still
+fails the corresponding lane; the larger budget does not turn a timeout
+or incomplete run into success.
+
+Full-local `bazel-proxied` and `bazel-server-storage` append
+`--local_test_jobs=1` after the lane configs. Their shards were sized for
+four-vCPU runners: each test process has `GOMAXPROCS=4` and
+`-test.parallel=4`, and its local Dolt server also defaults to
+`GOMAXPROCS=4`. One local test action receives the runner's CPU capacity;
+all 34 proxied and 16 storage shards still run with their original internal
+concurrency, 15-minute Go timeout and 1200-second Bazel cap. Other execution
+modes retain their lane configs' scheduling.
+
+The storage sizing is supported by the profile from
+[PR run 46150317825, storage job 140995484269](https://github.com/marlon-costa-dc/beads/actions/runs/46150317825/job/140995484269)
+on head `0594a1f4a46b4dc19b084e5b285930f148df5429`
+(2026-11-28; artifact `bazel-profile-server-storage-1`, ID
+`15266729531`). During 2,655 seconds from approximately 13:39:39 to
+14:23:54 UTC, total CPU usage averaged 3.965 of four cores (99.1%), while
+system load averaged 8.57 and reached 10.57 at the 95th percentile.
+The job log and profile show four local test actions executing together;
+four storage shards exhausted their 15-minute limits. Serializing local
+actions addresses this measured CPU contention. Assertion failures still
+fail the lane and require their own diagnosis; the resource limit changes
+neither their checks nor the aggregate gate.
+
+`pr.yml` forwards the decision as `BAZEL_FULL_LOCAL`.
+`bazel-gate.sh execution` accepts it only with the consistent
+`local`/`false` mode/enabled pair and returns the `BAZEL_EXECUTION`
+result. That token confirms the execution policy, not the test results:
+the aggregate separately requires every applicable lane's reported result
+and rejects failure, cancellation, a missing result or an unexpected skip.
+Full-local excuses no execution-mode skip. The existing merge-group
+Dolt-tier exemption still requires both the scope and the call to report
+`dolt-tiers: off`; either half alone excuses nothing.
+
+Every full-local Dolt lane enforces its runtime skip census. The
+`bazel-doltserver` and `bazel-cmd-dolt` reporter exception applies only to
+upstream partial-local/cache execution, never `full-local: true`. Unexpected
+skips and stale ledger entries remain failures, as do absent testcases and
+missing shards; enabling local execution does not authorize new skip
+allowances. See [Testing](TESTING.md#failures-skips-and-review).
 
 ## Trusted-Author Fork PRs (Bazel Farm)
 
@@ -379,10 +480,13 @@ PR. It runs in the default branch's cache scope, which `push` runs on
   - The Bazel runner cache (`bazel-repo-v4-*`, restore-keys prefix). It
     holds only the content-addressable `--repository_cache`, whose hits
     Bazel re-hashes. The repo contents cache (extracted repos, never
-    re-verified) is off (`--repo_contents_cache=`).
+    re-verified) is off (`--repo_contents_cache=`). Saving the entry requires
+    the core test step to succeed; a failed fetch must not seed it.
   - Bazelisk and the Bazel binary (`bazel-bin-v1-*`, exact key on
     `setup-bazel`'s action and `.bazelversion`, written only by
-    `bazel-test` on a push to `main`). `setup-bazel` checks both files
+    `bazel-test` on a trusted push: `dc-use` in the integrated Datacosmos
+    fork, `main` elsewhere; see
+    [Fork operations](FORK_OPERATIONS.md#bazel-download-caches)). `setup-bazel` checks both files
     against their sha256 pins before installing them, replaces a file with
     other content by a download, and runs Bazel from a fresh Bazelisk home
     with `BAZELISK_SKIP_WRAPPER`. Like every `actions/cache` entry, the
@@ -1115,7 +1219,8 @@ Do not require these existing check names directly:
 
 - `Scope` (`pr.yml`'s and `pr-risk.yml`'s scope job; the gates require
   its result)
-- `Report main's push CI` (`main-ci-alert.yml`, push runs on `main` only)
+- `Report push CI` (`main-ci-alert.yml`, post-push reporting on `main` and
+  the known fork's `dc-use`; not a required gate)
 - `Detect CI tier`
 - `Fast checks (frozen migrations, .beads diff)` (the base-diff checks; the
   tree checks it used to run are Bazel tests, see
@@ -1264,9 +1369,10 @@ intentionally absent for that event or risk tier:
 - (Historical: `CHECK_NO_BEADS_CHANGES=skipped` was accepted on
   `merge_group` while the step was PR-only. It now runs on `merge_group`
   too, against `merge_group.base_sha`, and no skip of it is excused.)
-- In the baseline aggregate, `BAZEL_REMOTE` is red unless the Bazel call
-  ran in mode `remote`, `fork-ro` or `fork-rw` (its lanes are the only run
-  of the Linux Go test tiers), whatever `bazel-gate.sh` lets skip.
+- In the baseline aggregate, `BAZEL_EXECUTION` requires remote mode
+  (`remote`, `fork-ro` or `fork-rw`) or this fork's explicit full-local
+  decision. Its lanes are the only run of the Linux Go test tiers. Partial
+  local, cache and skip modes remain red, whatever `bazel-gate.sh` lets skip.
 - All baseline jobs must be `success`.
 
 This keeps branch protection pointed at stable aggregate jobs while preserving
@@ -1329,7 +1435,9 @@ committed flag (column 4) and a `bazel-coverage` decision job chose, per
 PR, between the legacy jobs and the lanes; every PR and merge group took the
 lanes (forks too, since `BAZEL_COVERS_FORKS`, ga-96smfk.15), so the legacy
 jobs, the flags, the decision and its `BAZEL_*_RETIRED` gate ids were
-removed and replaced by one gate id, `BAZEL_REMOTE`. The parity tests
+removed and replaced by one execution gate, now named `BAZEL_EXECUTION`.
+It preserves upstream's remote-only policy and also accepts this fork's
+complete local execution decision. The parity tests
 (`TestBazelEmbeddedJobRunsEmbeddedTier`, `TestBazelDoltServerTiers`,
 `TestBazelPureJobMirrorsPureGoJob`) now pin the lanes against the retired
 jobs' frozen commands.
@@ -1479,11 +1587,12 @@ Required` requires them to have run remotely and passed.
 - Gate: on every `pull_request` and `merge_group` run (same-repo, fork and
   Dependabot alike; merge groups run on this repository's
   `gh-readonly-queue/*` branch with the CI secrets) `pr.yml`'s gate requires
-  `BAZEL_REMOTE` (the call's mode is `remote`, `fork-ro` or `fork-rw`) and
-  every lane's own id (a merge group every lane's but the Dolt tiers', which
-  main's push run runs: see [Merge Queue](#merge-queue)). Mode `skip` (the farm switch off) and mode `local`
-  (the executor secret missing, or rbe-fork closed or refusing a fork run)
-  are red, never a silent pass with fewer tests.
+  `BAZEL_EXECUTION` (upstream's remote modes or this fork's full-local
+  decision) and every lane's own id (a merge group every lane's but the
+  Dolt tiers', which main's push run runs: see [Merge Queue](#merge-queue)).
+  Mode `skip` (the farm switch off) and partial mode `local` (the executor
+  secret missing, or rbe-fork closed or refusing a fork run) remain red.
+  Full-local execution runs the same required tiers and excuses no extra skips.
   `scripts/pr_risk_bazel_coverage_test.go`
   (`TestPRGateRequiresRemoteBazelLanes`) runs `bazel.yml`'s actual `rbe`
   step and `pr.yml`'s actual gate step over every event, variable value,
@@ -1687,6 +1796,7 @@ changes. They gate through `BAZEL_TEST`; pinned by
 | --- | --- |
 | fast-checks: `check-build-tags.sh` | `//scripts/repochecks:build_tags_test` |
 | fast-checks: `check-go-install-guidance.sh` | `//scripts/repochecks:go_install_guidance_test` |
+| (new, GH#3059) `check-legacy-repo-refs.sh` | `//scripts/repochecks:legacy_repo_refs_test` |
 | fast-checks: `check-winget-portable-alias.sh` | `//scripts/repochecks:winget_portable_alias_test` |
 | fast-checks: `check-versions.sh` | `//internal/versioncheck:versioncheck_test` (same `versioncheck.Check` over the release metadata) |
 | fast-checks: migration hygiene checks A and B | `//scripts/repochecks:migration_hygiene_test` (`MIGRATION_HYGIENE_SCOPE=tree`) |
@@ -1947,9 +2057,11 @@ workflows run on that commit like a same-repo PR, but only the fast set.
   exactly as before merging.** A ruleset `pull_request` rule (1 approval,
   approval of the most recent push) would enforce a review before queueing.
   That decision is pending.
-- The gate requires the fast set's Bazel lanes to have run remotely and
-  passed (`BAZEL_REMOTE`), exactly as on a PR: with the farm switch off
-  (mode `skip`) or a missing executor secret (mode `local`) it is red.
+- The gate requires the fast set's Bazel lanes to pass and
+  `BAZEL_EXECUTION` to accept their execution decision, exactly as on a PR.
+  Upstream still requires remote execution: with the farm switch off
+  (mode `skip`) or a missing executor secret (partial mode `local`) it is
+  red. This fork uses its full-local decision with the same scope rules.
   `bazel-integration` and the package gates run as on a PR. The Dolt-tier
   ids (`BAZEL_EMBEDDED`, `BAZEL_DOLTSERVER`, `BAZEL_PROXIED`,
   `BAZEL_SERVER_STORAGE`, `BAZEL_CMD_DOLT`) may skip only because
@@ -1957,14 +2069,19 @@ workflows run on that commit like a same-repo PR, but only the fast set.
   call reports `dolt-tiers` `off`. A Dolt-tier lane that ran anyway and
   failed still reds the gate.
 - Diff bases: a merge group has no `pull_request` payload and no
-  `base_ref`. The migration-hygiene `BASE_SHA`, the package gates'
+  `base_ref`. The migration-hygiene step, the package gates'
   `PR_BASE_SHA`/`PR_HEAD_SHA`, the `.beads/issues.jsonl` guard and the
   CLI-docs drift attribution (`BD_DOCS_DIFF_BASE`; without a base it would
-  fail every entry on drift already on `main`) fall back to
-  `github.event.merge_group.base_sha`/`head_sha`; every other
+  fail every entry on drift already on `main`) take
+  `github.event.merge_group.base_sha`/`head_sha` there; every other
   `github.event.pull_request.*` read is classified in
   `TestMergeQueuePullRequestFieldsHandleMergeGroup` (null is correct
-  there: fork facts, the rbe-fork PR number, autofix metadata). With
+  there: fork facts, the rbe-fork PR number, autofix metadata). On
+  `pull_request` the migration-hygiene step and the `.beads/issues.jsonl`
+  guard diff against `origin/<base branch>`, the tip the checkout is merged
+  into, and not `pull_request.base.sha`, which stays behind when the base
+  branch moves: from there the base branch's own migration changes count
+  as the pull request's (#6588, `TestMergeQueueMigrationHygieneBase`). With
   ALLGREEN every entry must pass, so each entry's own diff from its base
   commit is enough (the base is `main` or the entry ahead of it). With
   HEADGREEN only the batch head would have to pass and a path-filtered
@@ -2033,18 +2150,29 @@ Caveats:
   content-addressed, so serial seeding loses nothing). Not done here: a
   key GitHub rejected in `bazel.yml` would fail every pull request's call
   at startup.
-- Mode `remote`. The complement assumes `bazel.yml`'s push run takes mode
-  `remote`, as the merge group did (its gate requires it, `BAZEL_REMOTE`).
-  A push run in mode `skip` (the farm switch turned off) runs no lane, and
-  one in mode `local` (the executor secret gone) skips the remote-only
+- Upstream mode `remote`. The upstream complement assumes `bazel.yml`'s
+  push run takes mode `remote`, as its merge group did (required there by
+  `BAZEL_EXECUTION`). This fork instead keeps its full-local decision on
+  both events. An upstream push run in mode `skip` (the farm switch turned
+  off) runs no lane, and one in partial mode `local` (the executor secret
+  gone) skips the remote-only
   tiers and integration; both stay green on what they skipped. Only a change of the switch
   or the secret between a merge group and its push gets there.
 
 ### How a red main surfaces
 
 `.github/workflows/main-ci-alert.yml` runs on `workflow_run` (completed)
-of `PR`, `PR Risk`, `Bazel` and `Main` on `main`, and acts only on this
-repository's push runs (`.github/scripts/main-ci-alert.sh`):
+of `PR`, `PR Risk`, `Bazel` and `Main` on `main` and the known fork's
+`dc-use`, and acts only on this repository's push runs
+(`.github/scripts/main-ci-alert.sh`). The report first records the event's
+repository, branch, SHA, conclusion and run URL in Actions, before any API
+request. `repository.has_issues` is passed as a JSON boolean and accepts
+only `true` or `false`; missing or malformed capability fails the alert.
+
+With Issues enabled, successful publication preserves the upstream
+delivery-job semantics: the alert may succeed while the underlying CI
+remains red. Each branch uses its own `ci/<branch>-red` issue and queries
+only its own push history. The existing upstream policy is:
 
 - A red push run (`failure`, `timed_out`, `startup_failure`) opens the one
   `ci/main-red` issue with the workflow, the run, the head SHA and subject,
@@ -2052,8 +2180,8 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   reds comment on it instead. The candidates are every PR a squash subject
   (`(#N)`) names between that workflow's previous decided push run's head
   and this run's head (the compare API, at most 100 commits; the head
-  commit's PR alone when there is no such run or the range cannot be
-  read): a batch lands as one push.
+  commit's PR alone when there is no such run or the range is not a
+  fast-forward of at most 100 commits): a batch lands as one push.
 - It comments on each candidate (at most the newest ten) only when this
   run turns the workflow red (its previous decided push run was green, or
   there is none) and is the run's first attempt. While the workflow stays
@@ -2061,9 +2189,8 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   alone. Push runs overlap (each push keys its own concurrency group) and
   can finish out of order: a red run with a newer green push run of the
   same workflow is stale and notifies nobody, and reports only on an issue
-  already open. A runs or jobs API error does not lose the issue: the
-  candidates fall back to the head commit's PR (notified), or the job list
-  to a link to the run, with a warning.
+  already open. API errors fail the alert, preserving the known event in
+  Actions rather than inventing a candidate range, job list or delivery.
 - A later green push run of the same workflow comments that it is green
   again, and the issue closes once no tracked workflow's latest decided
   push run on `main` is red. Cancelled runs (`main.yml` cancels older
@@ -2076,7 +2203,21 @@ repository's push runs (`.github/scripts/main-ci-alert.sh`):
   serialized (`queue: max`), so two reds finishing together open one
   issue.
 
-Fix forward or revert; the issue names the candidates.
+With Issues disabled, no issue, label or candidate-PR publication API is
+called. A red event emits an error annotation and exits nonzero, with its
+SHA/run and available failed-job details in Actions. Even an older red
+event with a newer green run remains a red report in this mode; the newer
+evidence is stated in the report. Green and cancelled/skipped events retain
+their actual conclusions in the summary without claiming overall branch
+success. API and decoding errors also fail; they are not converted into
+successful delivery. No repository setting or permission is changed.
+
+The fork's `main` mirror and `dc-use` both import upstream commits. Their
+subject numbers are not local PR identities, so neither branch uses the
+subject heuristic or publishes candidate-PR comments. They retain the
+canonical SHA/run/jobs report and issue publication when enabled. Upstream
+candidate notifications are unchanged. Fix forward or revert the affected
+integration change; the mirror itself remains fast-forward-only.
 
 ### Rolling back the fast set
 

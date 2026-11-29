@@ -377,11 +377,14 @@ func setupStraddledCutoff(t *testing.T, prefix string) straddledCutoff {
 
 	now := time.Now()
 	withEmbeddedConn(t, f.beadsDir, func(conn *sql.Conn) {
-		embeddedCommit(t, conn, "UPDATE issues SET title = ? WHERE id = ?", []any{"edit A", f.issueID},
+		// Keep updated_at fixed so B restores A's parent row. An automatic
+		// timestamp change can make replaying A conflict before Compact checks
+		// the deliberately divergent title.
+		embeddedCommit(t, conn, "UPDATE issues SET title = ?, updated_at = updated_at WHERE id = ?", []any{"edit A", f.issueID},
 			"repro: edit A", now.Add(40*time.Minute))
 		// B is undated, as in the report: it is the newest old commit by
 		// the time compact runs.
-		embeddedCommit(t, conn, "UPDATE issues SET title = ? WHERE id = ?", []any{"ORIGINAL", f.issueID},
+		embeddedCommit(t, conn, "UPDATE issues SET title = ?, updated_at = updated_at WHERE id = ?", []any{"ORIGINAL", f.issueID},
 			"repro: revert to ORIGINAL", time.Time{})
 		rows, err := conn.QueryContext(t.Context(), "SELECT commit_hash, date FROM dolt_log ORDER BY commit_order DESC LIMIT 2")
 		if err != nil {

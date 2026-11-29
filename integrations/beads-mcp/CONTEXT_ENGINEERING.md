@@ -1,16 +1,24 @@
 # Context Engineering for beads-mcp
 
+Revision 1.1 — 2026-11-28 — Marlon Costa <marlon.costa@datacosmos.com.br>. Measurement scope, historical estimates, and current context tool.
+
 ## Overview
 
-This document describes the context engineering optimizations added to beads-mcp to reduce context window usage by ~80-90% while maintaining full functionality.
+This document describes tool discovery, minimal issue views, and result compaction in beads-mcp.
+
+### Scope of the Estimates
+
+The token counts, byte sizes, and percentages below are historical illustrations from this design, not results of a reproducible benchmark. The original overall estimate was an 80–90% reduction, but no tokenizer, client/model version, fixture, or measurement method is supplied here. Preserve these numbers as design context, not as a guarantee of current context use, cost, latency, energy use, or model quality. Measure the actual schemas and results included by your client, including its discovery and caching behavior, before comparing integrations.
+
+Related CLI guidance previously compared ~1–2k tokens for `bd prime` with ~10–50k for MCP schemas and described this as 10–50× less overhead. Those endpoints span 5–50× arithmetically; neither range establishes a measured comparison between equivalent sessions. The active setup guides therefore describe the execution paths and context inputs without promising that ratio.
 
 ## The Problem
 
-MCP servers load all tool schemas at startup, consuming significant context:
+Clients that include all tool schemas upfront spend context on those definitions. Historical estimates in this design were:
 - **Before:** ~10-50k tokens for full beads tool schemas
 - **After:** ~2-5k tokens with lazy loading and compaction
 
-For coding agents operating in limited context windows (100k-200k tokens), this overhead leaves less room for:
+For the illustrative 100k–200k-token context windows considered in the original design, that overhead leaves less room for:
 - Code files and diffs
 - Conversation history
 - Task planning and reasoning
@@ -20,6 +28,8 @@ For coding agents operating in limited context windows (100k-200k tokens), this 
 ### 1. Lazy Tool Schema Loading
 
 Instead of loading all tool schemas upfront, agents can discover tools on-demand:
+
+`discover_tools` and `get_tool_info` provide a compact catalog and individual tool details. Whether full tool definitions are also loaded is controlled by the MCP client; registering these helpers does not by itself suppress the server's other tool schemas.
 
 ```python
 # Step 1: Discover available tools (lightweight - ~500 bytes)
@@ -31,7 +41,7 @@ get_tool_info("ready")
 # Returns: { "name": "ready", "parameters": {...}, "example": "..." }
 ```
 
-**Savings:** ~95% reduction in initial schema overhead
+**Historical estimate:** ~95% reduction in initial schema overhead; not a measured client guarantee.
 
 ### 2. Minimal Issue Models
 
@@ -48,7 +58,9 @@ List operations now return `IssueMinimal` instead of full `Issue`:
   "assignee": "alice",
   "labels": ["backend"],
   "dependency_count": 2,
-  "dependent_count": 0
+  "dependent_count": 0,
+  "comment_count": 3,
+  "comments_omitted": true
 }
 
 # vs Full Issue (~400 bytes per issue)
@@ -73,7 +85,12 @@ List operations now return `IssueMinimal` instead of full `Issue`:
 }
 ```
 
-**Savings:** ~80% reduction per issue in list views
+**Historical estimate:** ~80% reduction per issue in list views; actual sizes depend on issue contents and serialization.
+
+Minimal rows never carry comment bodies. `comment_count` and `comments_omitted`
+say whether the row left comments out, so a scan for text that lives in a
+comment knows to look further; `null` means the CLI did not report it (for
+example on `blocked`), not that the issue has no comments.
 
 ### 3. Result Compaction
 
@@ -91,7 +108,7 @@ When results exceed threshold (20 issues), returns preview + metadata:
 }
 ```
 
-**Savings:** Prevents unbounded context growth from large queries
+**Effect:** Limits the number of issues in the preview. The byte size still depends on the fields in those issues.
 
 ## Usage Patterns
 
@@ -99,7 +116,7 @@ When results exceed threshold (20 issues), returns preview + metadata:
 
 ```python
 # 1. Set context once
-set_context(workspace_root="/path/to/project")
+context(action="set", workspace_root="/path/to/project")
 
 # 2. Get ready work (minimal format)
 issues = ready(limit=10, priority=1)
@@ -186,7 +203,9 @@ When you get a compacted response, you have several options:
 ```python
 # Get full details for a specific issue
 full_issue = show(issue_id="bd-a1b2")
-# Returns complete Issue model with dependencies, description, etc.
+# Returns the Issue model with dependencies, description, etc. Comments are
+# count-only (comment_count, comments_omitted); add the bodies on request:
+full_issue = show(issue_id="bd-a1b2", include_comments=True)
 ```
 
 #### Option 2: Narrow Your Query
@@ -387,12 +406,14 @@ PREVIEW_COUNT = 5          # Show first 5 issues in preview
 
 ## Comparison
 
+These are the original illustrative sizes, retained for design history. They are not a benchmark of the current server or a token-count comparison with `bd prime`.
+
 | Scenario | Before | After | Savings |
 |----------|--------|-------|---------|
 | Tool schemas (all) | ~15,000 bytes | ~500 bytes | 97% |
 | List 50 issues | ~20,000 bytes | ~4,000 bytes | 80% |
 | Ready work (10) | ~4,000 bytes | ~800 bytes | 80% |
-| Single show() | ~400 bytes | ~400 bytes | 0% (full details) |
+| Single show() | ~400 bytes | ~400 bytes | 0% (full details; comment bodies only with `include_comments=True`) |
 
 ## Design Principles
 
