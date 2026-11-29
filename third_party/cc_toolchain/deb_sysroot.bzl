@@ -62,13 +62,7 @@ def _deb_sysroot_impl(rctx):
     rctx.file("BUILD.bazel", """\
 filegroup(
     name = "sysroot",
-    srcs = glob(
-        ["**"],
-        exclude = [
-            "BUILD.bazel",
-            "REPO.bazel",
-        ],
-    ),
+    srcs = ["."],
     visibility = ["//visibility:public"],
 )
 """)
