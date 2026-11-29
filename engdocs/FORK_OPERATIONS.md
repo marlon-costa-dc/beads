@@ -5,6 +5,7 @@
 | 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Record branch roles and the upstream mirror credential requirement. |
 | 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Distinguish mirror CI from integrated-fork evidence and identify release entrypoints. |
 | 1.2 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Document native post-merge owners, strict local census and capability-aware CI alerts. |
+| 1.3 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align Bazel cache writers with the fork's default branch and require a successful core test before saving repository downloads. |
 
 This runbook covers `marlon-costa-dc/beads`. The fork's development and
 validation rules are in [AGENTS.md](../AGENTS.md) and
@@ -49,6 +50,35 @@ does not duplicate these fork runs. `CI Gate / Required` explicitly reads
 missing results and unexpected skips are red; only the platform-off
 merge-group scope accepts their planned skips. Full-local Dolt lanes also
 enforce the runtime skip census and shard coverage.
+
+### Bazel download caches
+
+In the integrated configuration, `bazel-test` saves the Bazel repository
+and binary caches only on pushes to `dc-use` in `marlon-costa-dc/beads`;
+other repositories retain the `main` push writer. PRs, `pull_request_target`
+and manual dispatches restore but never save these caches. The mirror's
+upstream workflow remains unchanged: its `main` cache is in a separate
+scope, unavailable to a PR whose base and default branch are `dc-use`.
+See GitHub's [cache access restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache).
+
+The repository cache holds content-addressed downloads that Bazel verifies
+against their hashes. Saving it requires both successful setup and a
+successful core test step, avoiding a new immutable entry after a failed
+core fetch. This does not prove that every dependency of every lane is in
+the entry. The separate Bazel/Bazelisk cache requires successful setup,
+which verifies both binary pins; a later test failure does not invalidate
+those checked bytes.
+
+Cache key formulas and restore scopes remain unchanged. The repository key hashes
+`.bazelversion`, `MODULE.bazel` and `MODULE.bazel.lock`; the binary key hashes
+`.bazelversion` and the setup action itself, so editing that action naturally
+changes the computed binary key. Existing entries are not overwritten.
+
+The fork's default-branch cache must be warmed by an eligible post-merge
+push: a successful PR does not populate it. A miss, an incomplete entry or
+eviction still requires the original dependency download; caching does not
+guarantee availability or replace native test evidence. No PR or artificial
+cache-seeding workflow gains write access through this policy.
 
 ### Push CI alerts
 

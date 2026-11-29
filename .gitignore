@@ -94,6 +94,7 @@ bd-fixed
 .cursor/
 
 # Python cache files
+/.venv/
 __pycache__/
 *.py[cod]
 *$py.class

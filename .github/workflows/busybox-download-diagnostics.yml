@@ -26,11 +26,54 @@ jobs:
         id: bazel
         uses: ./.github/actions/setup-bazel
 
-      - name: Resolve official hostnames
+      - name: Measure official endpoint routes
         if: ${{ always() }}
         run: |
-          getent ahosts busybox.net
-          getent ahosts www.busybox.net
+          python3 - <<'PY'
+          import json
+          import os
+          import socket
+          import subprocess
+          from pathlib import Path
+
+          proxy_keys = ("http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+          print(json.dumps({"proxy_variables_present": {key: key in os.environ for key in proxy_keys},
+                            "default_curl_config_present": (Path.home() / ".curlrc").is_file(),
+                            "curl_home_present": "CURL_HOME" in os.environ}), flush=True)
+          subprocess.run(["curl", "--version"], check=True)
+          failed = False
+          for family_name, family in (("IPv4", socket.AF_INET), ("IPv6", socket.AF_INET6)):
+              try:
+                  addresses = sorted({item[4][0] for item in socket.getaddrinfo(
+                      "busybox.net", 443, family, socket.SOCK_STREAM)})
+              except socket.gaierror as exc:
+                  print(json.dumps({"stage": "dns", "host": "busybox.net",
+                                    "family": family_name, "error_number": exc.errno}), flush=True)
+                  failed = True
+              else:
+                  print(json.dumps({"stage": "dns", "host": "busybox.net",
+                                    "family": family_name, "addresses": addresses}), flush=True)
+
+          safe_fields = ("http_code", "remote_ip", "remote_port", "http_connect",
+                         "time_connect", "time_appconnect", "time_total", "proxy_used")
+          for family in ("--ipv4", "--ipv6"):
+              for scheme, port in (("https", 443), ("http", 80)):
+                  url = scheme + "://busybox.net/" + os.environ["BUSYBOX_DIAG_PATH"]
+                  result = subprocess.run(
+                      ["curl", "--head", "--fail", "--silent", "--retry", "0",
+                       "--connect-timeout", "10", "--max-time", "30", family,
+                       "--output", os.devnull, "--write-out", "%{json}", url],
+                      text=True, capture_output=True, check=False)
+                  metrics = json.loads(result.stdout)
+                  print(json.dumps({"stage": "http-head", "family": family, "port": port,
+                                    "exit": result.returncode, "proxy_used_available": "proxy_used" in metrics,
+                                    "metrics": {key: metrics[key] for key in safe_fields if key in metrics}}),
+                        flush=True)
+                  if result.returncode != 0:
+                      failed = True
+          raise SystemExit(1 if failed else 0)
+          PY
 
       - name: Verify official hostname before Bazel
         if: ${{ always() }}

@@ -210,8 +210,9 @@
 # Runner cache: one entry per (.bazelversion, MODULE.bazel, MODULE.bazel.lock)
 # triple, about 1 GB (Bazel's content-addressable --repository_cache, re-hashed on every
 # hit; never the Bazel binary or the repo contents cache), written
-# only by a push to main that missed it. No --disk_cache: remote runs use the
-# remote cache, and local runs would need about 7 GB more.
+# only after a successful core test on a trusted push that missed it: dc-use
+# in marlon-costa-dc/beads, main elsewhere. No --disk_cache: remote runs use
+# the remote cache, and local runs would need about 7 GB more.
 #
 # Workflow-file changes suppress pull_request runs under the org approval
 # policy (merge_group runs are not suppressed: they run the queued copy);
@@ -432,8 +433,8 @@ on:
         description: "rbe-prewarm's job.status (advisory: continue-on-error, never gates or blocks a lane)"
         value: ${{ jobs.rbe-prewarm.outputs.result }}
 
-# Main runs always finish (they may save the runner cache) and each push to
-# main gets its own group (its commit): the push run is the Dolt tiers' first
+# Push runs always finish (they may save the runner cache) and each push
+# gets its own group (its commit): the push run is the Dolt tiers' first
 # run on that tree (a merge group skips them), so a later push must neither
 # cancel it nor displace it while it waits (GitHub cancels a group's pending
 # run when a newer one queues). PR runs (called from pr.yml or
@@ -1120,22 +1121,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Only a push to main that missed the exact key writes the runner cache.
-      # Its content (--repository_cache only, never the rc or credentials) is
-      # fixed by .bazelversion, MODULE.bazel and MODULE.bazel.lock, so one
-      # entry per triple is enough and later pushes do not churn the quota.
+      # Only a trusted push that missed the exact key writes the runner cache:
+      # dc-use in this fork, main elsewhere. Require the core test to succeed;
+      # saving after a failed fetch would preserve an incomplete immutable entry.
+      # The key covers .bazelversion, MODULE.bazel and MODULE.bazel.lock;
+      # the entry holds --repository_cache only, never the rc or credentials.
       - name: Save Bazel runner cache
-        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bazel.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || (github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main')) && steps.bazel.outcome == 'success' && steps.test.outcome == 'success' && steps.bazel.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-ci-cache
           key: bazel-repo-v4-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock') }}
       # Bazelisk and the Bazel binary, which setup-bazel checked against their
       # pins before running them, under the key it restored (its "Restore
-      # Bazelisk and Bazel"): written only here, by a push to main that
-      # missed it, so the other lanes download neither.
+      # Bazelisk and Bazel"): written only here by the same trusted push on
+      # a miss. Setup validates these files independently of the test result.
       - name: Save Bazelisk and Bazel
-        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && ((github.repository == 'marlon-costa-dc/beads' && github.ref == 'refs/heads/dc-use') || (github.repository != 'marlon-costa-dc/beads' && github.ref == 'refs/heads/main')) && steps.bazel.outcome == 'success' && steps.bazel.outputs.bin-cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-bin
