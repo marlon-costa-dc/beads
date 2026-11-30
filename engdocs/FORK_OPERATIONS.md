@@ -6,6 +6,7 @@
 | 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Distinguish mirror CI from integrated-fork evidence and identify release entrypoints. |
 | 1.2 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Document native post-merge owners, strict local census and capability-aware CI alerts. |
 | 1.3 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align Bazel cache writers with the fork's default branch and require a successful core test before saving repository downloads. |
+| 1.4 | 2026-11-29 | Marlon Costa <marlon.costa@datacosmos.com.br> | Expose the existing fork release publisher through the root Makefile. |
 
 This runbook covers `marlon-costa-dc/beads`. The fork's development and
 validation rules are in [AGENTS.md](../AGENTS.md) and
@@ -111,7 +112,12 @@ upstream distribution procedure in [RELEASING.md](../RELEASING.md) targets
 `gastownhall/beads`, its registries and its protected release tags; it is not
 the fork's publishing procedure.
 
-The current root Makefile has no fork-release or focused-test verb. The
+`make fork-release` delegates to the existing `scripts/fork/fork.sh release`
+operation. That publisher owns upstream ancestry, version derivation and tag
+publication; the release workflow builds and attests the artifacts before
+publishing the draft. The Make entrypoint adds no release policy or bypass.
+
+The current root Makefile has no focused-test verb. The
 direct script commands documented for maintainers do not override the agent
 entrypoint rule in [AGENTS.md](../AGENTS.md). Record a missing canonical verb
 before attempting that operation; do not invent one or run the underlying

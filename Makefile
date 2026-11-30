@@ -51,6 +51,7 @@ endif
 .PHONY: api-gen api-check
 .PHONY: gen-hooks check-hooks check-pr-gates
 .PHONY: bazel-sync bazel-sync-check
+.PHONY: fork-release
 
 # Default target
 all: build
@@ -345,6 +346,9 @@ ci-package-mcp:
 ci-package-npm:
 	@./scripts/ci/package-npm.sh
 
+fork-release:
+	@./scripts/fork/fork.sh release
+
 # Run differential regression tests (baseline v0.49.6 vs current worktree).
 # Downloads baseline binary on first run; cached in ~/Library/Caches/beads-regression/.
 # Override baseline: BD_REGRESSION_BASELINE_BIN=/path/to/bd make test-regression
@@ -587,6 +591,7 @@ help:
 	@echo "  make ci-complexity-check - Check complexity against the local baseline"
 	@echo "  make ci-package-mcp - Run MCP Python package gate"
 	@echo "  make ci-package-npm - Run npm package gate"
+	@echo "  make fork-release - Tag the qualified integration head and start the fork release workflow"
 	@echo "  make test-regression - Run differential regression tests (baseline vs candidate)"
 	@echo "  make test-upgrade  - Run upgrade smoke tests (release stability gate)"
 	@echo "  make test-cross-version - Run cross-version smoke tests (last 30 tags)"

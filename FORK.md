@@ -3,6 +3,7 @@
 | Revision | Date | Author |
 | --- | --- | --- |
 | 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> |
+| 1.2 | 2026-11-29 | Marlon Costa <marlon.costa@datacosmos.com.br> |
 
 This fork publishes qualified beads releases from `dc-use`. Keep only changes
 with a current downstream consumer.
@@ -58,7 +59,7 @@ The job never rewrites branch history.
 After the PR is merged:
 
 ```bash
-scripts/fork/fork.sh release
+make fork-release
 ```
 
 This tags the merged head as the next `<upstream-version>-dc.N`, records the synced
