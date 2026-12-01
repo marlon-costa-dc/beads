@@ -50,7 +50,7 @@ endif
 .PHONY: ci-pr-storage check-storage-concurrent-open ci-pr-doctor-fix
 .PHONY: api-gen api-check
 .PHONY: gen-hooks check-hooks check-pr-gates
-.PHONY: bazel-sync bazel-sync-check
+.PHONY: bazel-sync bazel-sync-check command-goldens-regen
 .PHONY: fork-release
 
 # Default target
@@ -388,6 +388,11 @@ corpus-regen:
 	@echo "Regenerating contract corpus..."
 	go test -tags "$(BUILD_TAGS)" ./cmd/bd/protocol -run TestCorpusGolden -corpus.update -count=1
 
+# Regenerate the command tree and help snapshots through their existing
+# cgo renderer. The cmd/bd TestMain keeps its normal isolated Dolt fixture.
+command-goldens-regen:
+	BD_UPDATE_GOLDEN=1 CGO_ENABLED=1 go test -tags gms_pure_go ./cmd/bd -run '^TestCommand(Tree|Help)Golden$$' -count=1 -v
+
 # The tracked .githooks/* carry the managed section cmd/bd/hooks.go generates;
 # TestTrackedManagedHookSectionsMatchGenerator holds them byte-equal. Run this
 # after changing the generator or after bumping Version in cmd/bd/version.go
@@ -606,6 +611,7 @@ help:
 	@echo "  make check-docs-go - The same docs checks with plain go test"
 	@echo "  make api-gen      - Regenerate HTTP API types from the OpenAPI spec"
 	@echo "  make api-check    - OpenAPI drift gate (regenerate, diff-or-fail, spec tests)"
+	@echo "  make command-goldens-regen - Regenerate the current cgo command tree and help snapshots"
 	@echo "  make bazel-sync   - Regenerate Bazel BUILD files and tidy MODULE.bazel (gazelle + mod tidy)"
 	@echo "  make bazel-sync-check - Fail if generated go_srcs Bazel filegroups are stale"
 	@echo "  make clean        - Remove build artifacts and profile files"
