@@ -1676,11 +1676,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   migration touches), commits that step the way the interrupted pass would
   have, and carries on. An uncommitted write that landed in one of the
   step's tables after the kill cannot be told apart from the step's own
-  change, so it is committed with the step. Any other dirty working set is
-  handled as before: it is refused when a pending migration touches one of
-  its dirty tables, and otherwise the pass still runs and splits the step
-  (a stranded 0073 beside an uncommitted `config` row still has its cursor
-  row committed by 0074 without its schema change). A stranded step that is
+  change, so it is committed with the step. Added versions on a modified
+  cursor that cannot be proved as exactly the next step with its frozen hash
+  and only its own dirty tables are refused before later migrations run.
+  A proved stranded 0073 beside an uncommitted `config` row returns the
+  existing dirty-table error. An absent or mismatched hash, multiple added
+  versions, or a version jump returns a fatal error that reconcile opens
+  cannot suppress or turn into a recommendation to commit unverified state.
+  None lets 0074 commit the cursor without its schema change. The working
+  changes stay intact for the operator to resolve and retry. Enriching
+  hashes without adding versions and creating a new cursor
+  for bootstrap keep their existing paths. A stranded step that is
   the latest migration, on a store with nothing else to migrate, starts no
   pass and is still left for a later commit to carry.
 

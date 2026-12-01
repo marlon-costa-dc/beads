@@ -37,9 +37,14 @@ type strandedStep struct {
 //     the value runMigrations writes and nothing else does;
 //   - every committable dirty table is one that migration's SQL touches.
 //
-// Any other shape returns nil, and the caller's guard handles it as it always
-// has. The reads run only when the cursor table is dirty, so a clean or
-// user-dirty open issues no extra statement.
+// A modified cursor with no added versions returns nil for the existing
+// guard; enriching content_hash alone is not an uncommitted migration. Any
+// added version must identify the next step with its frozen hash or return a
+// fatal error: a later step must not commit an unproved cursor without its
+// schema, and reconcile opens must not let a commit bypass that refusal.
+// Only a proved step blocked by unrelated dirt returns DirtyTablesError. New
+// cursor tables keep the bootstrap path. The reads run only when the cursor
+// table is dirty, so a clean or user-dirty open issues no extra statement.
 //
 // Recognition is by table, not by row: an uncommitted write that landed in
 // one of the step's tables after the kill cannot be told apart from the
@@ -64,11 +69,11 @@ func (m migrationSource) findStrandedStep(ctx context.Context, db DBConn, cursor
 	if err != nil {
 		return nil, err
 	}
-	if !hasHash {
-		return nil, nil
+	workingQuery := "SELECT version, NULL FROM " + m.cursorTable
+	if hasHash {
+		workingQuery = "SELECT version, content_hash FROM " + m.cursorTable
 	}
-
-	working, err := readCursorRows(ctx, db, "SELECT version, content_hash FROM "+m.cursorTable)
+	working, err := readCursorRows(ctx, db, workingQuery)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", m.cursorTable, err)
 	}
@@ -79,21 +84,29 @@ func (m migrationSource) findStrandedStep(ctx context.Context, db DBConn, cursor
 	if err != nil {
 		return nil, fmt.Errorf("reading %s at HEAD: %w", m.cursorTable, err)
 	}
-	if len(working) != len(head)+1 {
-		return nil, nil
-	}
-	added := -1
-	headMax := 0
-	for version := range head {
-		if _, ok := working[version]; !ok {
-			return nil, nil
-		}
-		headMax = max(headMax, version)
-	}
+	added, additions := -1, 0
 	for version := range working {
 		if _, ok := head[version]; !ok {
 			added = version
+			additions++
 		}
+	}
+	if additions == 0 {
+		return nil, nil
+	}
+	refusal := fmt.Errorf("uncommitted %s cursor cannot be safely recovered; "+
+		"stop writers and preserve a full copy of the store and its configuration before further writes; "+
+		"do not commit the working set or edit cursor rows to bypass this refusal; "+
+		"inspect the cursor and schema together before retrying", m.cursorTable)
+	if additions != 1 || len(working) != len(head)+1 {
+		return nil, fmt.Errorf("uncommitted %s versions do not identify one stranded step: %w", m.cursorTable, refusal)
+	}
+	headMax := 0
+	for version := range head {
+		if _, ok := working[version]; !ok {
+			return nil, fmt.Errorf("uncommitted %s versions omit a HEAD version: %w", m.cursorTable, refusal)
+		}
+		headMax = max(headMax, version)
 	}
 
 	var next *migrationFile
@@ -104,7 +117,7 @@ func (m migrationSource) findStrandedStep(ctx context.Context, db DBConn, cursor
 		}
 	}
 	if next == nil || next.version != added {
-		return nil, nil
+		return nil, fmt.Errorf("uncommitted %s version %d is not the next migration after HEAD: %w", m.cursorTable, added, refusal)
 	}
 	data, err := m.files.ReadFile(m.dir + "/" + next.name)
 	if err != nil {
@@ -112,14 +125,15 @@ func (m migrationSource) findStrandedStep(ctx context.Context, db DBConn, cursor
 	}
 	sum := sha256.Sum256(data)
 	if hash := working[added]; !hash.Valid || hash.String != hex.EncodeToString(sum[:]) {
-		return nil, nil
+		return nil, fmt.Errorf("cannot verify the content hash of stranded migration %s: %w", next.name, refusal)
 	}
 
 	sqlText := string(data)
 	tables := sortedDirtyTableNames(dirty)
 	for _, table := range tables {
 		if !migrationSQLTouchesTable(sqlText, table) {
-			return nil, nil
+			return nil, fmt.Errorf("cannot finish stranded migration %s with unrelated dirty table %s: %w",
+				next.name, table, &DirtyTablesError{Tables: tables})
 		}
 	}
 	return &strandedStep{file: *next, tables: tables}, nil
