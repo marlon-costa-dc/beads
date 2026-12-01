@@ -20,7 +20,7 @@ for mirror credentials and verification. The product documentation, badges,
 and package-install commands below refer to upstream Beads; Datacosmos release
 qualification and Gas City pairing follow `FORK.md`.
 
-<!-- Datacosmos fork guidance revision: 1.0; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+<!-- Datacosmos fork guidance revision: 1.1; 2026-12-01; Marlon Costa <marlon.costa@datacosmos.com.br>. Authenticated connections to existing proxies. -->
 
 Beads provides a persistent, structured memory for coding agents. It replaces messy markdown plans with a dependency-aware graph, allowing agents to handle long-horizon tasks without losing context.
 
@@ -184,6 +184,33 @@ migrate between modes with `bd backup`; reclaim space with `bd prune` /
 
 Full detail — connection flags, sockets, maintenance, backup, and migration —
 in the [Dolt backend guide](docs/architecture/dolt.md).
+
+### Library Connections to an Existing Proxy
+
+A Go embedder that has resolved a running bd proxy's root and data endpoint
+can connect with `beads.DialProxyData(ctx, proxyRoot, host, port)`. The Beads
+library reads `proxy.secret` and completes the BDPROXY1 exchange before
+returning the connection for a MySQL session. It reads the current secret
+on each dial, so a proxy restart can rotate it. A listener that closes the
+handshake or cannot prove the secret produces an error matching
+`beads.ErrProxyDataAuth`; an unreadable secret or a failed network operation
+retains its own error.
+
+This function only connects and authenticates. It does not discover or start
+a proxy, open a Beads store, initialize identity, run migrations, or activate
+the events journal. Callers retain their endpoint validation, identity
+reconciliation and SQL policy, including inspection before all project
+identity markers exist.
+
+For an existing server-mode store open through a proxy, set
+`BEADS_DOLT_SERVER_PROXY_ROOT` alongside the resolved
+`BEADS_DOLT_SERVER_HOST` and `BEADS_DOLT_SERVER_PORT`. Each store's dial
+network is bound to its own root; opening another workspace on a reused
+port cannot change that binding. A proxy-root open never auto-starts a
+server and refuses a simultaneous Unix socket setting. The setting selects
+the authenticated transport; the store's normal identity and schema checks
+still apply. Set it in the caller's environment; a repository's
+`.beads/.env` cannot choose a proxy secret.
 
 ### Schema Version Guard
 
