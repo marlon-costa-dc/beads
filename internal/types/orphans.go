@@ -12,11 +12,10 @@ type IssueProvider interface {
 
 	// GetIssuePrefix returns the configured prefix (e.g., "bd", "TEST").
 	// Should return "bd" as default if not configured.
-	GetIssuePrefix() string
+	GetIssuePrefix(ctx context.Context) (string, error)
 
-	// GetParentedOpenIssueIDs returns the set of open or in_progress issue
-	// IDs (same candidate set GetOpenIssues considers) that carry a
-	// parent-child dependency. Orphan detection excludes these: an issue
-	// governed by a parent is never orphaned.
-	GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error)
+	// GetParentedOpenIssueIDs returns the IDs from the candidate set already
+	// read by GetOpenIssues that carry a parent-child dependency. Orphan
+	// detection excludes these: an issue governed by a parent is never orphaned.
+	GetParentedOpenIssueIDs(ctx context.Context, issues []*Issue) (map[string]bool, error)
 }
