@@ -21,6 +21,12 @@ import "strings"
 // DDL/DML together with unrelated uncommitted rows in the same table makes
 // the two impossible to separate later.
 //
+// It also refuses a proved stranded step whose recovery is blocked by an
+// unrelated dirty table. Tables then names the complete committable dirty
+// set that blocked recovery. Unproved cursor advances use a plain fatal
+// error instead: the recovery below must not authorize committing an
+// unverified cursor and its possibly incomplete schema changes.
+//
 // The documented recovery is "bd dolt commit" (or "bd vc commit"), which
 // commits the working set at the current schema so the migration can then
 // run cleanly. But those commit commands also open the store, and an open

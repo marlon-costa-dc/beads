@@ -20,7 +20,13 @@ for mirror credentials and verification. The product documentation, badges,
 and package-install commands below refer to upstream Beads; Datacosmos release
 qualification and Gas City pairing follow `FORK.md`.
 
-<!-- Datacosmos fork guidance revision: 1.0; 2026-11-28; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+Fork orphan detection (`bd orphans` and `bd doctor --conventions`) shares one
+30-second deadline across Git and database reads, including the issue prefix,
+and honors earlier command cancellation. A failed prefix read is reported;
+an unconfigured prefix still defaults to `bd`. A directory outside Git yields
+no orphan findings. The conventions report marks a failed check as a warning.
+
+<!-- Datacosmos fork guidance revision: 1.1; 2026-12-02; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
 
 Beads provides a persistent, structured memory for coding agents. It replaces messy markdown plans with a dependency-aware graph, allowing agents to handle long-horizon tasks without losing context.
 
@@ -360,7 +366,7 @@ children (not its whole subtree).
 server's boolean query. `bd recompute-blocked` is a no-op that exits 0: the
 server maintains `is_blocked` on every write, and repairing a stale flag is
 done in the server's own workspace (`--json` reports
-`{"rows_corrected": 0, "maintained_by": "server"}`).
+`{"rows_corrected": 0, "rows_abstained": 0, "maintained_by": "server"}`).
 
 An embedding program that links beads as a library rather than running
 `cmd/bd` registers this backend itself through the public

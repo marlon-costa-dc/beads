@@ -1121,6 +1121,29 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Run after the verification steps: regeneration must not make stale
+      # committed goldens pass their tests. This artifact is data for review,
+      # not input to the privileged BUILD autofix workflow.
+      - name: Command goldens in sync
+        id: command-goldens
+        if: ${{ always() && steps.bazel.outcome == 'success' && steps.setup-go.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: ./scripts/ci/command-goldens-artifact.sh "$RUNNER_TEMP/command-goldens"
+
+      - name: Upload command goldens
+        if: ${{ always() && steps.command-goldens.outcome != 'skipped' && github.event_name != 'pull_request_target' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          overwrite: true
+          name: command-goldens
+          path: ${{ runner.temp }}/command-goldens/
+          if-no-files-found: error
+          retention-days: 7
+
       # Only a trusted push that missed the exact key writes the runner cache:
       # dc-use in this fork, main elsewhere. Require the core test to succeed;
       # saving after a failed fetch would preserve an incomplete immutable entry.

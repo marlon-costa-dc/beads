@@ -43,14 +43,14 @@ export PATH := $(GIT_WINDOWS_ROOT)/usr/bin;$(PATH)
 endif
 endif
 
-.PHONY: all build doctor-build test test-icu-path test-full-cgo test-regression test-upgrade test-cross-version test-migration corpus-regen githooks-regen bench bench-quick clean clean-test-tmp install install-force help check-up-to-date fmt fmt-check check-testing-short
+.PHONY: all build doctor-build test test-embedded test-icu-path test-full-cgo test-regression test-upgrade test-cross-version test-migration corpus-regen githooks-regen bench bench-quick clean clean-test-tmp install install-force help check-up-to-date fmt fmt-check check-testing-short
 .PHONY: lint lint-changed vet
 .PHONY: check check-go test-go check-docs-go
 .PHONY: ci-pr-core ci-pr-lint ci-complexity ci-complexity-diff ci-complexity-check ci-package-mcp ci-package-npm nogo-ownership
 .PHONY: ci-pr-storage check-storage-concurrent-open ci-pr-doctor-fix
 .PHONY: api-gen api-check
 .PHONY: gen-hooks check-hooks check-pr-gates
-.PHONY: bazel-sync bazel-sync-check
+.PHONY: bazel-sync bazel-sync-check command-goldens-regen
 .PHONY: fork-release
 
 # Default target
@@ -201,6 +201,11 @@ doctor-build:
 # engdocs/TESTING.md "Building and testing".
 test:
 	$(BAZEL_TEST) //... --config=ci
+
+# The embedded Dolt test suite from bazel.yml.
+# CI separately enforces the skip census and exact shard coverage.
+test-embedded:
+	$(BAZEL_TEST) //... --config=embedded
 
 # Plain go test (skips known broken tests listed in .test-skip): an inner-loop
 # convenience without Bazel; CI does not run it.
@@ -388,6 +393,11 @@ corpus-regen:
 	@echo "Regenerating contract corpus..."
 	go test -tags "$(BUILD_TAGS)" ./cmd/bd/protocol -run TestCorpusGolden -corpus.update -count=1
 
+# Regenerate the command tree and help snapshots through their existing
+# cgo renderer. The cmd/bd TestMain keeps its normal isolated Dolt fixture.
+command-goldens-regen:
+	BD_UPDATE_GOLDEN=1 CGO_ENABLED=1 go test -tags gms_pure_go ./cmd/bd -run '^TestCommand(Tree|Help)Golden$$' -count=1 -v
+
 # The tracked .githooks/* carry the managed section cmd/bd/hooks.go generates;
 # TestTrackedManagedHookSectionsMatchGenerator holds them byte-equal. Run this
 # after changing the generator or after bumping Version in cmd/bd/version.go
@@ -574,6 +584,7 @@ help:
 	@echo "  make check-pr-gates - Verify PR workflow wiring and formatting script behavior"
 	@echo "  make doctor-build - Diagnose build env (GOFLAGS/CGO/CC) for the ICU build trap"
 	@echo "  make test         - bazel test //... --config=ci (bazel.yml's test lane; BAZEL_FLAGS adds flags)"
+	@echo "  make test-embedded - bazel test //... --config=embedded (embedded Dolt test suite)"
 	@echo "  make test-go      - Plain go test via scripts/test.sh (inner loop; not what CI enforces)"
 	@echo "  make check        - testing.Short policy + nogo lint gate + make test"
 	@echo "  make check-go     - gofmt + testing.Short policy + make test-go (no Bazel)"
@@ -606,6 +617,7 @@ help:
 	@echo "  make check-docs-go - The same docs checks with plain go test"
 	@echo "  make api-gen      - Regenerate HTTP API types from the OpenAPI spec"
 	@echo "  make api-check    - OpenAPI drift gate (regenerate, diff-or-fail, spec tests)"
+	@echo "  make command-goldens-regen - Regenerate the current cgo command tree and help snapshots"
 	@echo "  make bazel-sync   - Regenerate Bazel BUILD files and tidy MODULE.bazel (gazelle + mod tidy)"
 	@echo "  make bazel-sync-check - Fail if generated go_srcs Bazel filegroups are stale"
 	@echo "  make clean        - Remove build artifacts and profile files"

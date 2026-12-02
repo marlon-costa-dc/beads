@@ -121,4 +121,59 @@ func TestProxiedServerOrphans(t *testing.T) {
 			t.Errorf("--label-any with no matching label should exclude %s, got %v", referenced.ID, none)
 		}
 	})
+
+	t.Run("candidate_selection", func(t *testing.T) {
+		open := bdProxiedCreate(t, bd, p.dir, "Open candidate", "--labels", "shared,alpha")
+		progress := bdProxiedCreate(t, bd, p.dir, "In-progress candidate", "--status", "in_progress", "--labels", "shared,beta")
+		blocked := bdProxiedCreate(t, bd, p.dir, "Blocked control", "--status", "blocked", "--labels", "shared,alpha")
+		parent := bdProxiedCreate(t, bd, p.dir, "Parent", "--type", "epic")
+		child := bdProxiedCreate(t, bd, p.dir, "Durable child", "--status", "in_progress")
+		wispChild := bdProxiedCreate(t, bd, p.dir, "Wisp child", "--ephemeral", "--status", "in_progress")
+		missing := bdProxiedCreate(t, bd, p.dir, "Missing parent target")
+		missingWisp := bdProxiedCreate(t, bd, p.dir, "Missing wisp parent target", "--ephemeral")
+		collision := bdProxiedCreate(t, bd, p.dir, "Stale durable copy", "--status", "in_progress")
+		bdProxiedDep(t, bd, p.dir, "add", child.ID, parent.ID, "--type", "parent-child")
+		bdProxiedDep(t, bd, p.dir, "add", wispChild.ID, parent.ID, "--type", "parent-child")
+		bdProxiedDep(t, bd, p.dir, "add", missing.ID, "other-missing", "--type", "parent-child")
+		bdProxiedDep(t, bd, p.dir, "add", missingWisp.ID, "other-missing", "--type", "parent-child")
+
+		// The durable parent edge still counts when the canonical row is a wisp.
+		db := openProxiedDB(t, p)
+		if _, err := db.ExecContext(t.Context(),
+			"INSERT INTO wisps (id, title, status, ephemeral) VALUES (?, 'Canonical wisp', 'open', TRUE), (?, 'Canonical child wisp', 'open', TRUE)",
+			collision.ID, child.ID); err != nil {
+			t.Fatalf("seed collision fixture: %v", err)
+		}
+		ids := []string{open.ID, progress.ID, blocked.ID, child.ID, wispChild.ID, missing.ID, missingWisp.ID, collision.ID}
+		gitCommit(t, "implemented ("+strings.Join(ids, ") (")+")")
+
+		// The UOW reader retains raw parent edges even without a local target.
+		for _, tc := range []struct {
+			name string
+			args []string
+			want []string
+		}{
+			{"all", nil, []string{referenced.ID, open.ID, progress.ID, collision.ID}},
+			{"labels_all", []string{"--label", "shared,alpha"}, []string{open.ID}},
+			{"labels_any", []string{"--label-any", "alpha,beta"}, []string{open.ID, progress.ID}},
+			{"labels_combined", []string{"--label", "shared", "--label-any", "beta,absent"}, []string{progress.ID}},
+			{"labels_no_match", []string{"--label", "absent"}, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				out, err := bdProxiedRun(t, bd, p.dir, append([]string{"orphans", "--json"}, tc.args...)...)
+				if err != nil {
+					t.Fatalf("orphans %v: %v\n%s", tc.args, err, out)
+				}
+				got := assertOrphanCandidates(t, string(out), tc.want)
+				if tc.name == "all" {
+					if got[open.ID].Status != "open" || got[progress.ID].Status != "in_progress" {
+						t.Fatalf("candidate statuses changed: %v", got)
+					}
+					if got[collision.ID].Title != "Canonical wisp" || got[collision.ID].Status != "open" {
+						t.Fatalf("canonical wisp was not retained: %+v", got[collision.ID])
+					}
+				}
+			})
+		}
+	})
 }
