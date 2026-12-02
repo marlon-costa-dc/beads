@@ -14,10 +14,11 @@ import (
 
 // mockOrphanProvider implements types.IssueProvider for orphan-detection tests.
 type mockOrphanProvider struct {
-	issues   []*types.Issue
-	parented map[string]bool
-	observe  func(string, context.Context)
-	prefix   func(context.Context) (string, error)
+	issues             []*types.Issue
+	parented           map[string]bool
+	parentedCandidates []*types.Issue
+	observe            func(string, context.Context)
+	prefix             func(context.Context) (string, error)
 }
 
 func (m *mockOrphanProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue, error) {
@@ -27,7 +28,8 @@ func (m *mockOrphanProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue,
 	return m.issues, nil
 }
 
-func (m *mockOrphanProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error) {
+func (m *mockOrphanProvider) GetParentedOpenIssueIDs(ctx context.Context, issues []*types.Issue) (map[string]bool, error) {
+	m.parentedCandidates = issues
 	if m.observe != nil {
 		m.observe("parented", ctx)
 	}
@@ -74,6 +76,9 @@ func TestFindOrphanedIssues_ExcludesParentedIssues(t *testing.T) {
 	orphans, err := FindOrphanedIssues(t.Context(), dir, provider)
 	if err != nil {
 		t.Fatalf("FindOrphanedIssues returned error: %v", err)
+	}
+	if !slices.Equal(provider.parentedCandidates, provider.issues) {
+		t.Fatalf("parent lookup candidates = %v, want the already observed issues %v", provider.parentedCandidates, provider.issues)
 	}
 
 	for _, orphan := range orphans {

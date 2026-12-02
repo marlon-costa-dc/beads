@@ -957,7 +957,7 @@ func FindOrphanedIssues(ctx context.Context, gitPath string, provider types.Issu
 	// A parented issue is governed by its parent, not orphaned: parent-child
 	// edges are the governance structure (epics, slices), so only unparented
 	// open issues are orphan candidates.
-	parented, err := provider.GetParentedOpenIssueIDs(ctx)
+	parented, err := provider.GetParentedOpenIssueIDs(ctx, issues)
 	if err != nil {
 		return nil, fmt.Errorf("getting parented issues: %w", err)
 	}

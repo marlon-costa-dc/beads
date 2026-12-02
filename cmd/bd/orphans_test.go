@@ -22,7 +22,7 @@ func (m *mockProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue, error
 	return m.issues, nil
 }
 
-func (m *mockProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error) {
+func (m *mockProvider) GetParentedOpenIssueIDs(ctx context.Context, issues []*types.Issue) (map[string]bool, error) {
 	return m.parented, nil
 }
 

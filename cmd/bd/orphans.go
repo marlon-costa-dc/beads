@@ -140,35 +140,16 @@ type doltStoreProvider struct {
 }
 
 func (p *doltStoreProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue, error) {
-	openStatus := types.StatusOpen
-	openIssues, err := store.SearchIssues(ctx, "", types.IssueFilter{
-		Status:    &openStatus,
+	return store.SearchIssues(ctx, "", types.IssueFilter{
+		Statuses:  []types.Status{types.StatusOpen, types.StatusInProgress},
 		Labels:    p.labels,
 		LabelsAny: p.labelsAny,
 	})
-	if err != nil {
-		return nil, err
-	}
-	inProgressStatus := types.StatusInProgress
-	inProgressIssues, err := store.SearchIssues(ctx, "", types.IssueFilter{
-		Status:    &inProgressStatus,
-		Labels:    p.labels,
-		LabelsAny: p.labelsAny,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return append(openIssues, inProgressIssues...), nil
 }
 
-// GetParentedOpenIssueIDs returns the open/in_progress issue IDs (the same
-// label-filtered candidate set GetOpenIssues considers) that carry a
-// parent-child dependency.
-func (p *doltStoreProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error) {
-	issues, err := p.GetOpenIssues(ctx)
-	if err != nil {
-		return nil, err
-	}
+// GetParentedOpenIssueIDs returns the supplied candidate IDs that carry a
+// parent-child dependency, without repeating the candidate search.
+func (p *doltStoreProvider) GetParentedOpenIssueIDs(ctx context.Context, issues []*types.Issue) (map[string]bool, error) {
 	parented := make(map[string]bool)
 	for _, issue := range issues {
 		deps, err := store.GetDependenciesWithMetadata(ctx, issue.ID)
