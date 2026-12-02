@@ -15,8 +15,8 @@ func runOrphansProxiedServer(ctx context.Context, labels, labelsAny []string, fi
 	}
 	defer uw.Close(ctx)
 
-	provider := &uowIssueProvider{uw: uw, ctx: ctx, labels: labels, labelsAny: labelsAny}
-	orphans, err := findOrphanedIssuesWithProvider(".", provider)
+	provider := &uowIssueProvider{uw: uw, labels: labels, labelsAny: labelsAny}
+	orphans, err := findOrphanedIssuesWithProvider(ctx, ".", provider)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -26,7 +26,6 @@ func runOrphansProxiedServer(ctx context.Context, labels, labelsAny []string, fi
 
 type uowIssueProvider struct {
 	uw        uow.UnitOfWork
-	ctx       context.Context
 	labels    []string
 	labelsAny []string
 }
@@ -84,13 +83,16 @@ func (p *uowIssueProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[str
 	return parented, nil
 }
 
-func (p *uowIssueProvider) GetIssuePrefix() string {
+func (p *uowIssueProvider) GetIssuePrefix(ctx context.Context) (string, error) {
 	if yamlPrefix := config.GetString("issue-prefix"); yamlPrefix != "" {
-		return yamlPrefix
+		return yamlPrefix, nil
 	}
-	prefix, err := p.uw.ConfigUseCase().GetConfig(p.ctx, "issue_prefix")
-	if err != nil || prefix == "" {
-		return "bd"
+	prefix, err := p.uw.ConfigUseCase().GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		return "", err
 	}
-	return prefix
+	if prefix == "" {
+		return "bd", nil
+	}
+	return prefix, nil
 }

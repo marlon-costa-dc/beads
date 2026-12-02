@@ -12,7 +12,7 @@ type IssueProvider interface {
 
 	// GetIssuePrefix returns the configured prefix (e.g., "bd", "TEST").
 	// Should return "bd" as default if not configured.
-	GetIssuePrefix() string
+	GetIssuePrefix(ctx context.Context) (string, error)
 
 	// GetParentedOpenIssueIDs returns the set of open or in_progress issue
 	// IDs (same candidate set GetOpenIssues considers) that carry a

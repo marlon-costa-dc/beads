@@ -921,23 +921,32 @@ func fixGitHooks(path string) error {
 // FindOrphanedIssues identifies issues referenced in git commits but still open in the database.
 // This is the shared core logic used by both 'bd orphans' and 'bd doctor' commands.
 // Returns empty slice if not a git repo, no issues from provider, or no orphans found (no error).
+// One 30-second deadline covers Git and storage reads, including the prefix;
+// an earlier caller deadline or cancellation remains authoritative.
 //
 // Parameters:
+//   - ctx: The command context
 //   - gitPath: The directory to scan for git commits
 //   - provider: The issue provider to get open issues and prefix from
-func FindOrphanedIssues(gitPath string, provider types.IssueProvider) ([]OrphanIssue, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitCmdTimeout)
+func FindOrphanedIssues(ctx context.Context, gitPath string, provider types.IssueProvider) ([]OrphanIssue, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
 
 	// Skip if not in a git repo
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-dir")
 	cmd.Dir = gitPath
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("checking git repository: %w", ctx.Err())
+		}
 		return []OrphanIssue{}, nil // Not a git repo, return empty list
 	}
 
 	// Get issue prefix from provider
-	issuePrefix := provider.GetIssuePrefix()
+	issuePrefix, err := provider.GetIssuePrefix(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("getting issue prefix: %w", err)
+	}
 
 	// Get all open/in_progress issues from provider
 	issues, err := provider.GetOpenIssues(ctx)

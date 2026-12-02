@@ -65,7 +65,7 @@ Examples:
 			return runOrphansProxiedServer(rootCtx, labels, labelsAny, fix, details)
 		}
 
-		orphans, err := findOrphanedIssues(".", labels, labelsAny)
+		orphans, err := findOrphanedIssues(rootCtx, ".", labels, labelsAny)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
@@ -185,18 +185,20 @@ func (p *doltStoreProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[st
 	return parented, nil
 }
 
-func (p *doltStoreProvider) GetIssuePrefix() string {
+func (p *doltStoreProvider) GetIssuePrefix(ctx context.Context) (string, error) {
 	// YAML config takes precedence — in shared-server mode the DB
 	// may belong to a different project (GH#2469).
 	if yamlPrefix := config.GetString("issue-prefix"); yamlPrefix != "" {
-		return yamlPrefix
+		return yamlPrefix, nil
 	}
-	ctx := context.Background()
 	prefix, err := store.GetConfig(ctx, "issue_prefix")
-	if err != nil || prefix == "" {
-		return "bd"
+	if err != nil {
+		return "", err
 	}
-	return prefix
+	if prefix == "" {
+		return "bd", nil
+	}
+	return prefix, nil
 }
 
 // getIssueProviderFn is the function used to create an IssueProvider.
@@ -217,18 +219,18 @@ func getIssueProvider(labels, labelsAny []string) (types.IssueProvider, func(), 
 // findOrphanedIssues wraps the shared doctor package function and converts to output format.
 // It respects the --db flag for cross-repo orphan detection.
 // labels and labelsAny are passed to the issue provider to restrict which issues are considered.
-func findOrphanedIssues(path string, labels, labelsAny []string) ([]orphanIssueOutput, error) {
+func findOrphanedIssues(ctx context.Context, path string, labels, labelsAny []string) ([]orphanIssueOutput, error) {
 	provider, cleanup, err := getIssueProvider(labels, labelsAny)
 	if err != nil {
 		return nil, fmt.Errorf("unable to find orphaned issues: %w", err)
 	}
 	defer cleanup()
 
-	return findOrphanedIssuesWithProvider(path, provider)
+	return findOrphanedIssuesWithProvider(ctx, path, provider)
 }
 
-func findOrphanedIssuesWithProvider(path string, provider types.IssueProvider) ([]orphanIssueOutput, error) {
-	orphans, err := doctorFindOrphanedIssues(path, provider)
+func findOrphanedIssuesWithProvider(ctx context.Context, path string, provider types.IssueProvider) ([]orphanIssueOutput, error) {
+	orphans, err := doctorFindOrphanedIssues(ctx, path, provider)
 	if err != nil {
 		return nil, fmt.Errorf("unable to find orphaned issues: %w", err)
 	}
