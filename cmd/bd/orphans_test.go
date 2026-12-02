@@ -12,29 +12,37 @@ import (
 
 // mockProvider implements types.IssueProvider for testing
 type mockProvider struct {
-	issues   []*types.Issue
-	prefix   string
-	parented map[string]bool
+	issues    []*types.Issue
+	prefix    string
+	prefixErr error
+	parented  map[string]bool
 }
 
 func (m *mockProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue, error) {
 	return m.issues, nil
 }
 
-func (m *mockProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error) {
+func (m *mockProvider) GetParentedOpenIssueIDs(ctx context.Context, issues []*types.Issue) (map[string]bool, error) {
 	return m.parented, nil
 }
 
-func (m *mockProvider) GetIssuePrefix() string {
-	if m.prefix == "" {
-		return "bd"
+func (m *mockProvider) GetIssuePrefix(context.Context) (string, error) {
+	if m.prefixErr != nil {
+		return "", m.prefixErr
 	}
-	return m.prefix
+	if m.prefix == "" {
+		return "bd", nil
+	}
+	return m.prefix, nil
 }
 
 func TestFindOrphanedIssues_ConvertsDoctorOutput(t *testing.T) {
 	orig := doctorFindOrphanedIssues
-	doctorFindOrphanedIssues = func(path string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
+	ctx := t.Context()
+	doctorFindOrphanedIssues = func(got context.Context, path string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
+		if got != ctx {
+			t.Fatal("command context was not propagated")
+		}
 		if path != "/tmp/repo" {
 			t.Fatalf("unexpected path %q", path)
 		}
@@ -48,15 +56,8 @@ func TestFindOrphanedIssues_ConvertsDoctorOutput(t *testing.T) {
 	}
 	t.Cleanup(func() { doctorFindOrphanedIssues = orig })
 
-	// Set up a mock store so getIssueProvider works
-	origStore := store
-	store = nil // Force the "no database available" path to be avoided
-	t.Cleanup(func() { store = origStore })
-
-	// We need to bypass getIssueProvider for this test since it needs a real store
-	// The test is really about conversion logic, so we test the mock directly
 	provider := &mockProvider{prefix: "bd"}
-	orphans, err := doctorFindOrphanedIssues("/tmp/repo", provider)
+	orphans, err := findOrphanedIssuesWithProvider(ctx, "/tmp/repo", provider)
 	if err != nil {
 		t.Fatalf("doctorFindOrphanedIssues returned error: %v", err)
 	}
@@ -73,23 +74,17 @@ func TestFindOrphanedIssues_ConvertsDoctorOutput(t *testing.T) {
 }
 
 func TestFindOrphanedIssues_ErrorWrapped(t *testing.T) {
-	// Test that errors from doctorFindOrphanedIssues are properly wrapped.
-	// We test the doctor function directly since findOrphanedIssues now
-	// requires a valid provider setup (store or dbPath).
 	orig := doctorFindOrphanedIssues
-	doctorFindOrphanedIssues = func(string, types.IssueProvider) ([]doctor.OrphanIssue, error) {
-		return nil, errors.New("boom")
+	wantErr := errors.New("boom")
+	doctorFindOrphanedIssues = func(context.Context, string, types.IssueProvider) ([]doctor.OrphanIssue, error) {
+		return nil, wantErr
 	}
 	t.Cleanup(func() { doctorFindOrphanedIssues = orig })
 
-	// Call the mocked function directly to test error propagation
 	provider := &mockProvider{prefix: "bd"}
-	_, err := doctorFindOrphanedIssues("/tmp/repo", provider)
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("expected boom error, got %v", err)
+	_, err := findOrphanedIssuesWithProvider(t.Context(), "/tmp/repo", provider)
+	if !errors.Is(err, wantErr) || !strings.Contains(err.Error(), "unable to find orphaned issues") {
+		t.Fatalf("expected wrapped boom error, got %v", err)
 	}
 }
 
@@ -157,7 +152,7 @@ func TestFindOrphanedIssues_LabelArgs(t *testing.T) {
 	t.Cleanup(func() { doctorFindOrphanedIssues = orig })
 
 	var capturedProvider types.IssueProvider
-	doctorFindOrphanedIssues = func(path string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
+	doctorFindOrphanedIssues = func(_ context.Context, _ string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
 		capturedProvider = provider
 		return nil, nil
 	}
@@ -171,7 +166,7 @@ func TestFindOrphanedIssues_LabelArgs(t *testing.T) {
 
 	wantLabels := []string{"theme:personal"}
 	wantLabelsAny := []string{"theme:ventures"}
-	_, err := findOrphanedIssues(".", wantLabels, wantLabelsAny)
+	_, err := findOrphanedIssues(t.Context(), ".", wantLabels, wantLabelsAny)
 	if err != nil {
 		t.Fatalf("findOrphanedIssues returned unexpected error: %v", err)
 	}
@@ -192,7 +187,7 @@ func TestFindOrphanedIssues_NoLabels(t *testing.T) {
 	t.Cleanup(func() { doctorFindOrphanedIssues = orig })
 
 	var capturedProvider types.IssueProvider
-	doctorFindOrphanedIssues = func(_ string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
+	doctorFindOrphanedIssues = func(_ context.Context, _ string, provider types.IssueProvider) ([]doctor.OrphanIssue, error) {
 		capturedProvider = provider
 		return nil, nil
 	}
@@ -203,7 +198,7 @@ func TestFindOrphanedIssues_NoLabels(t *testing.T) {
 		return &doltStoreProvider{labels: labels, labelsAny: labelsAny}, func() {}, nil
 	}
 
-	_, err := findOrphanedIssues(".", nil, nil)
+	_, err := findOrphanedIssues(t.Context(), ".", nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
