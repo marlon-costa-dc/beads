@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/steveyegge/beads/internal/config"
 )
 
 // readMetadataFlag resolves a --metadata flag value (inline JSON, or
@@ -48,6 +50,46 @@ func readMetadataFlag(value string) (json.RawMessage, error) {
 		return nil, fmt.Errorf(`invalid --metadata: must be a JSON object such as {"key":"value"}, got %s`, jsonKind(metadataJSON))
 	}
 	return json.RawMessage(metadataJSON), nil
+}
+
+// withProjectAttribution adds the project's declared AI Hub identity to a new
+// issue when the caller did not set it. The identity is declared once in
+// .beads/config.yaml as “aihub.project_id“; no prefix or remote is inferred.
+//
+// A malformed or non-object metadata document is returned unchanged: create
+// already rejects it before this call, and this helper never widens that
+// contract.
+func withProjectAttribution(metadata json.RawMessage) json.RawMessage {
+	return mergeProjectAttribution(metadata, config.GetString("aihub.project_id"))
+}
+
+func mergeProjectAttribution(
+	metadata json.RawMessage,
+	projectID string,
+) json.RawMessage {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return metadata
+	}
+	values := map[string]json.RawMessage{}
+	if len(metadata) > 0 {
+		if err := json.Unmarshal(metadata, &values); err != nil {
+			return metadata
+		}
+	}
+	if _, exists := values["aihub_project_id"]; exists {
+		return metadata
+	}
+	encoded, err := json.Marshal(projectID)
+	if err != nil {
+		return metadata
+	}
+	values["aihub_project_id"] = encoded
+	merged, err := json.Marshal(values)
+	if err != nil {
+		return metadata
+	}
+	return merged
 }
 
 // jsonKind names the top-level kind of a valid JSON document for error text.
