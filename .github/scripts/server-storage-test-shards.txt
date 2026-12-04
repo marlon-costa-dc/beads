@@ -17,6 +17,10 @@
 # would hash into shard 6, which already takes about the whole 15m test timeout
 # under load (907s on rbe-west on 2026-10-28), so it is pinned to shard 16, the
 # lightest (250-420s in the same run).
+# TestCreateBatchFastPathsMatchPerRow_Dolt is serial and took 185.71s in
+# fork PR #83, run 46664197711. Its hash fallback placed it on shard 13
+# (906.83s excluding the resource-lock wait); pin it to shard 14 (218.88s)
+# to keep the same tests within the unchanged 15m per-shard budget.
 # Every other discovered test (the bulk of the 1126) is not listed here and
 # falls through to server-storage-test-shard.sh's hash(name) % total
 # fallback, the same mechanism the embedded manifest uses for its unlisted
@@ -38,6 +42,7 @@
 16 12 TestFederationPeerCredentialLifecycleLazyKeyInit
 16 13 TestConcurrentWorkQueueDrain
 16 14 TestHighContentionStress
+16 14 TestCreateBatchFastPathsMatchPerRow_Dolt
 16 15 TestSerializationConflictRetry
 16 16 TestConcurrentCommentAndCloseWithoutCallerRetry
 16 16 TestIDRetentionContractRaces
