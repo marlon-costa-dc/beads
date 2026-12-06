@@ -46,15 +46,10 @@ func ValidateReleaseRequest(in issueops.ReleaseRequest) error {
 				issueops.ErrValidation)
 		}
 	}
-	seen := make(map[string]struct{}, len(in.MetadataKeysToDelete))
-	for _, key := range in.MetadataKeysToDelete {
-		if err := storage.ValidateMetadataKey(key); err != nil {
+	if in.MetadataKeyToDelete != "" {
+		if err := storage.ValidateMetadataKey(in.MetadataKeyToDelete); err != nil {
 			return fmt.Errorf("%w: metadata key to delete: %v", issueops.ErrValidation, err)
 		}
-		if _, ok := seen[key]; ok {
-			return fmt.Errorf("%w: duplicate metadata key to delete %q", issueops.ErrValidation, key)
-		}
-		seen[key] = struct{}{}
 	}
 	return nil
 }

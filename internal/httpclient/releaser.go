@@ -15,10 +15,9 @@ import (
 // /v0/beads/issues/{id}:release) — the TWENTY-THIRD wire-backed accessor, and
 // the claim's inverse.
 //
-// THE MAPPING IS TOTAL on the request: all four members of ReleaseRequest have a
-// wire member or the path, so nothing here refuses on shape and the ledger
-// carries no W- row for this operation. What the port had to decide is three
-// facts about the ANSWER and one about the refusals.
+// Actor, ExpectedAssignee, and Force map to the wire; MetadataKeyToDelete does
+// not yet exist in its contract and is refused before dispatch. What the port
+// had to decide is three facts about the ANSWER and one about the refusals.
 //
 // THE POST-STATE IS ANONYMOUS, which is the Changed ruling and the reason this
 // role cannot be idempotent the way Claimer is. A claim leaves its own signature
@@ -73,6 +72,9 @@ var _ issueops.Releaser = (*httpReleaser)(nil)
 func (r *httpReleaser) Release(ctx context.Context, req issueops.ReleaseRequest) (issueops.ReleaseResult, error) {
 	if err := validateReleaseRequest(req); err != nil {
 		return issueops.ReleaseResult{}, err
+	}
+	if req.MetadataKeyToDelete != "" {
+		return issueops.ReleaseResult{}, r.store.unsupported("Releaser.Release")
 	}
 
 	body := apigen.ReleaseIssueRequest{Actor: req.Actor}
