@@ -65,11 +65,11 @@ func TestProxiedServerUnclaim(t *testing.T) {
 		if got.Assignee == "" {
 			t.Fatal("rejected release cleared the claim")
 		}
-		var metadata map[string]json.RawMessage
-		if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		var beforeMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &beforeMetadata); err != nil {
 			t.Fatalf("decode metadata after rejected release: %v", err)
 		}
-		if string(metadata["wip_paths"]) != `"work"` || string(metadata["sibling"]) != `"keep"` {
+		if string(beforeMetadata["wip_paths"]) != `"work"` || string(beforeMetadata["sibling"]) != `"keep"` {
 			t.Fatalf("rejected release changed metadata: %s", got.Metadata)
 		}
 
@@ -77,13 +77,14 @@ func TestProxiedServerUnclaim(t *testing.T) {
 			t.Fatalf("unclaim with metadata removal: %v\n%s", err, out)
 		}
 		got = bdProxiedShow(t, bd, p.dir, issue.ID)
-		if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		var afterMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &afterMetadata); err != nil {
 			t.Fatalf("decode metadata after release: %v", err)
 		}
-		if _, exists := metadata["wip_paths"]; exists {
+		if _, exists := afterMetadata["wip_paths"]; exists {
 			t.Errorf("wip_paths remains after release: %s", got.Metadata)
 		}
-		if string(metadata["sibling"]) != `"keep"` {
+		if string(afterMetadata["sibling"]) != `"keep"` {
 			t.Errorf("sibling metadata changed: %s", got.Metadata)
 		}
 		out, err := bdProxiedRun(t, bd, p.dir, "comments", issue.ID, "--json")
