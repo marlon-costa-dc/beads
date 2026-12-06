@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -676,15 +677,31 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 	}
 	released := func(issue *types.Issue) bool { return issue.Assignee == "" && issue.Status == types.StatusOpen }
 	closed := func(issue *types.Issue) bool { return issue.Status == types.StatusClosed }
-	assertMetadataRetained := func(t *testing.T, id string) {
+	readCommittedMetadata := func(t *testing.T, id string) map[string]string {
 		t.Helper()
-		issue := committedIssue(t, rigBeadsDir, "rig", id)
+		db, cleanup, err := embeddeddolt.OpenSQL(t.Context(), filepath.Join(rigBeadsDir, "embeddeddolt"), "rig", "main")
+		if err != nil {
+			t.Fatalf("open rig HEAD for metadata: %v", err)
+		}
+		defer func() { _ = cleanup() }()
+		var rawMetadata sql.NullString
+		if err := db.QueryRowContext(t.Context(), "SELECT metadata FROM issues AS OF 'HEAD' WHERE id = ?", id).Scan(&rawMetadata); err != nil {
+			t.Fatalf("read %s metadata at rig HEAD: %v", id, err)
+		}
+		if !rawMetadata.Valid {
+			t.Fatalf("metadata at rig HEAD is NULL for %s", id)
+		}
 		var metadata map[string]string
-		if err := json.Unmarshal(issue.Metadata, &metadata); err != nil {
+		if err := json.Unmarshal([]byte(rawMetadata.String), &metadata); err != nil {
 			t.Fatalf("decode committed metadata: %v", err)
 		}
+		return metadata
+	}
+	assertMetadataRetained := func(t *testing.T, id string) {
+		t.Helper()
+		metadata := readCommittedMetadata(t, id)
 		if metadata["wip_paths"] != "work" || metadata["sibling"] != "keep" {
-			t.Fatalf("committed metadata changed: %s", issue.Metadata)
+			t.Fatalf("committed metadata changed: %v", metadata)
 		}
 	}
 	readWorkingIssue := func(t *testing.T, id string) *types.Issue {
@@ -728,12 +745,9 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 			t.Fatalf("successful routed release: err = %v, stdout = %q", err, stdout)
 		}
 		issue := committedIssue(t, rigBeadsDir, "rig", "gt-rel4")
-		var metadata map[string]string
-		if err := json.Unmarshal(issue.Metadata, &metadata); err != nil {
-			t.Fatalf("decode committed metadata: %v", err)
-		}
+		metadata := readCommittedMetadata(t, "gt-rel4")
 		if _, exists := metadata["wip_paths"]; exists {
-			t.Fatalf("wip_paths remains after committed release: %s", issue.Metadata)
+			t.Fatalf("wip_paths remains after committed release: %v", metadata)
 		}
 		if issue.Assignee != "" || issue.Status != types.StatusOpen || metadata["sibling"] != "keep" {
 			t.Fatalf("committed release state = issue %s, metadata %v; want unclaimed with only sibling metadata", issue.Assignee, metadata)
@@ -761,7 +775,7 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 				return err
 			}
 			return unclaimCmd.RunE(unclaimCmd, []string{id})
-		}, released, "issue gt-rel3 is not assigned", true},
+		}, released, "issue holds no claim", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
