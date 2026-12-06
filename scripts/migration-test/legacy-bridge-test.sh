@@ -381,4 +381,55 @@ test -e "$candidate_export_marker" || {
   exit 1
 }
 
+timestamp_new="$tmp/timestamp-new-bd"
+cat >"$timestamp_new" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  migrate)
+    output=""
+    shift 2
+    while (($#)); do
+      case "$1" in
+        --source-db) shift 2 ;;
+        --output) output="$2"; shift 2 ;;
+        *) exit 2 ;;
+      esac
+    done
+    printf '%s\n' '{"id":"historical-1","title":"Offset issue","created_at":"2020-01-01T10:00:00.600000000-03:00","dependencies":[{"issue_id":"historical-1","depends_on_id":"target","type":"blocks","created_at":"2020-01-01T10:00:00.555000000-03:00","created_by":"legacy"}]}' > "$output"
+    ;;
+  init)
+    test -s .beads/issues.jsonl
+    mkdir -p .beads/embeddeddolt/hist
+    : > .beads/embeddeddolt/hist/storage
+    printf '%s\n' '{"backend":"dolt","dolt_mode":"embedded"}' > .beads/metadata.json
+    ;;
+  export)
+    [ "$2" = --all ] && [ "$3" = -o ] && [ -n "${4:-}" ] || exit 2
+    printf '%s\n' '{"id":"historical-1","title":"Offset issue","created_at":"2020-01-01T13:00:01Z","dependencies":[{"issue_id":"historical-1","depends_on_id":"target","type":"blocks","created_at":"2020-01-01T13:00:01Z","created_by":"legacy"}]}' > "$4"
+    ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$timestamp_new"
+timestamp_source="$tmp/timestamp-source"
+mkdir -p "$timestamp_source/.beads"
+printf 'SQLite format 3\000' >"$timestamp_source/.beads/beads.db"
+printf '%s\n' '{"backend":"sqlite"}' >"$timestamp_source/.beads/metadata.json"
+printf '%s\n' '{"backend":"sqlite"}' >"$timestamp_source/.beads/config.json"
+"$BRIDGE" --source "$timestamp_source" --destination "$tmp/timestamp-equivalent-destination" \
+  --source-version v0.49.6 --old-bd "$old" --new-bd "$timestamp_new" --prefix hist >/dev/null
+timestamp_divergent_new="$tmp/timestamp-divergent-new-bd"
+sed 's/2020-01-01T13:00:01Z/2020-01-01T10:00:01Z/g' "$timestamp_new" >"$timestamp_divergent_new"
+chmod +x "$timestamp_divergent_new"
+if output=$("$BRIDGE" --source "$timestamp_source" --destination "$tmp/timestamp-divergent-destination" \
+    --source-version v0.49.6 --old-bd "$old" --new-bd "$timestamp_divergent_new" --prefix hist 2>&1); then
+  printf 'bridge accepted a timestamp with a different instant\n' >&2
+  exit 1
+fi
+grep -Fq 'candidate data does not semantically match' <<<"$output" || {
+  printf 'bridge did not report the divergent timestamp semantically:\n%s\n' "$output" >&2
+  exit 1
+}
+
 printf 'sealed-copy bridge smoke: PASS\n'
