@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/remedy"
+	storageissueops "github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
 	"github.com/steveyegge/beads/issueops"
@@ -204,7 +205,7 @@ func runUnclaimWithMetadata(ctx context.Context, args []string, reason string, f
 		if result.Routed {
 			// The routed target owns a separate embedded working set, so defer
 			// the release's version commit to the routed-write boundary below.
-			releaseCtx = issueops.WithDeferredVersionCommit(ctx)
+			releaseCtx = storageissueops.WithDeferredVersionCommit(ctx)
 		}
 		released, unclaimErr := releaser.Release(releaseCtx, req)
 		if unclaimErr != nil {
