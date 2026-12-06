@@ -26,9 +26,6 @@ specific worker's issue without ever clobbering someone else's live claim.
 --if-assignee requires a non-empty assignee and cannot be combined with --force
 (they encode contradictory intent).
 
---unset-metadata removes one top-level metadata key in the same guarded
-release. A rejected release leaves the issue and its metadata unchanged.
-
 Exit status: 0 when every issue was released; 1 when any release failed
 (including an --if-assignee mismatch).
 
@@ -45,8 +42,7 @@ bd unclaim [id...] [flags]
 **Flags:**
 
 ```
-      --force                   Release the claim even if held by a different actor (admin/reaper use)
-      --if-assignee string      Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)
-  -r, --reason string           Reason for unclaiming
-      --unset-metadata string   Remove one metadata key as part of the release
+      --force                Release the claim even if held by a different actor (admin/reaper use)
+      --if-assignee string   Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)
+  -r, --reason string        Reason for unclaiming
 ```

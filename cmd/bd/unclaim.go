@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -75,10 +76,16 @@ Examples:
 			if conditional {
 				expected = ifAssignee
 			}
-			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected, metadataKey)
+			if metadataKey != "" {
+				return runUnclaimProxiedServerWithMetadata(rootCtx, args, reason, force, expected, metadataKey)
+			}
+			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected)
 		}
 
 		ctx := rootCtx
+		if metadataKey != "" {
+			return runUnclaimWithMetadata(ctx, args, reason, force, ifAssignee, conditional, metadataKey)
+		}
 
 		unclaimedIssues := []*types.Issue{}
 		hasError := false
@@ -98,26 +105,24 @@ Examples:
 			fullID := result.ResolvedID
 			issueStore := result.Store
 
-			releaser, err := issueStore.Releaser()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(err))
-				hasError = true
-				result.Close()
-				continue
-			}
-			req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeyToDelete: metadataKey}
+			var unclaimErr error
 			if conditional {
-				req.ExpectedAssignee = &ifAssignee
+				unclaimErr = issueStore.UnclaimIssueIfAssignee(ctx, fullID, currentActor(), ifAssignee)
+			} else {
+				unclaimErr = issueStore.UnclaimIssue(ctx, fullID, currentActor(), force)
 			}
-			released, unclaimErr := releaser.Release(ctx, req)
 			if unclaimErr != nil {
 				fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(unclaimErr))
 				hasError = true
-				// Release owns its transaction and version commit. On an
-				// operational error the durable outcome may be indeterminate;
-				// result.Issue is the pre-release read, so it cannot establish
-				// what to commit. Return the error instead of attempting a
-				// second commit from stale state.
+				// An unclaim whose routed commit failed left its release in
+				// the target's working set, where this run finds the issue
+				// unassigned. Nothing else commits a routed target, so
+				// commit the release here.
+				if result.Issue != nil && result.Issue.Assignee == "" {
+					if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
+						fmt.Fprintf(os.Stderr, "Error committing unclaim of %s: %v\n", fullID, err)
+					}
+				}
 				result.Close()
 				continue
 			}
@@ -125,17 +130,21 @@ Examples:
 			if reason != "" {
 				if _, err := issueStore.AddIssueComment(ctx, fullID, currentActor(), reason); err != nil {
 					fmt.Fprintf(os.Stderr, "Warning: failed to add reason comment: %v\n", err)
-				} else if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
-					fmt.Fprintf(os.Stderr, "Error: failed to commit unclaim reason for %s: %v\n", fullID, err)
-					hasError = true
-					result.Close()
-					continue
 				}
 			}
 
+			// A release whose commit failed is not reported as unclaimed.
+			if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
+				fmt.Fprintf(os.Stderr, "Error committing unclaim of %s: %v\n", fullID, err)
+				hasError = true
+				result.Close()
+				continue
+			}
+
 			if jsonOutput {
-				if released.Issue != nil {
-					unclaimedIssues = append(unclaimedIssues, released.Issue)
+				updated, _ := issueStore.GetIssue(ctx, fullID)
+				if updated != nil {
+					unclaimedIssues = append(unclaimedIssues, updated)
 				}
 			} else {
 				reasonMsg := ""
@@ -160,6 +169,90 @@ Examples:
 		}
 		return nil
 	},
+}
+
+// runUnclaimWithMetadata carries the optional metadata removal through the
+// atomic release role; the ordinary unclaim path keeps its existing store API.
+func runUnclaimWithMetadata(ctx context.Context, args []string, reason string, force bool, ifAssignee string, conditional bool, metadataKey string) error {
+	if store == nil {
+		return HandleErrorWithHint("database not initialized", diagHint())
+	}
+
+	unclaimedIssues := []*types.Issue{}
+	hasError := false
+	for _, id := range args {
+		result, err := resolveAndGetIssueForMutation(ctx, store, id)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error resolving %s: %s\n", id, remedy.PrintedMessage(err))
+			hasError = true
+			continue
+		}
+		fullID := result.ResolvedID
+		issueStore := result.Store
+		releaser, err := issueStore.Releaser()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(err))
+			hasError = true
+			result.Close()
+			continue
+		}
+		req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeyToDelete: metadataKey}
+		if conditional {
+			req.ExpectedAssignee = &ifAssignee
+		}
+		releaseCtx := ctx
+		if result.Routed {
+			// The routed target owns a separate embedded working set, so defer
+			// the release's version commit to the routed-write boundary below.
+			releaseCtx = issueops.WithDeferredVersionCommit(ctx)
+		}
+		released, unclaimErr := releaser.Release(releaseCtx, req)
+		if unclaimErr != nil {
+			fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(unclaimErr))
+			hasError = true
+			result.Close()
+			continue
+		}
+
+		if reason != "" {
+			if _, err := issueStore.AddIssueComment(ctx, fullID, currentActor(), reason); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: failed to add reason comment: %v\n", err)
+			}
+		}
+		// Commit the routed release even when no reason was requested or the
+		// optional comment failed. A failed routed commit must never be
+		// reported as a successful release.
+		if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to commit unclaim of %s: %v\n", fullID, err)
+			hasError = true
+			result.Close()
+			continue
+		}
+
+		if jsonOutput {
+			if released.Issue != nil {
+				unclaimedIssues = append(unclaimedIssues, released.Issue)
+			}
+		} else {
+			reasonMsg := ""
+			if reason != "" {
+				reasonMsg = ": " + reason
+			}
+			fmt.Printf("%s Unclaimed %s%s\n", ui.RenderPass("✓"), fullID, reasonMsg)
+		}
+		result.Close()
+	}
+
+	commandDidWrite.Store(true)
+	if jsonOutput && len(unclaimedIssues) > 0 {
+		if err := outputJSON(unclaimedIssues); err != nil {
+			return HandleError("%v", err)
+		}
+	}
+	if hasError {
+		return SilentExit()
+	}
+	return nil
 }
 
 func init() {
