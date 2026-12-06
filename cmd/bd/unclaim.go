@@ -126,7 +126,10 @@ Examples:
 				if _, err := issueStore.AddIssueComment(ctx, fullID, currentActor(), reason); err != nil {
 					fmt.Fprintf(os.Stderr, "Warning: failed to add reason comment: %v\n", err)
 				} else if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
-					fmt.Fprintf(os.Stderr, "Warning: failed to commit unclaim reason for %s: %v\n", fullID, err)
+					fmt.Fprintf(os.Stderr, "Error: failed to commit unclaim reason for %s: %v\n", fullID, err)
+					hasError = true
+					result.Close()
+					continue
 				}
 			}
 
