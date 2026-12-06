@@ -97,11 +97,11 @@ type ReleaseRequest struct {
 	// answers "is there a claim here to release", which force has no opinion
 	// about.
 	Force bool
-	// MetadataKeysToDelete names top-level metadata keys to remove as part of
-	// this release. The keys are applied only after the release's existing
-	// ownership and row-version guards succeed, and share its guarded row write,
-	// event, and version snapshot.
-	MetadataKeysToDelete []string
+	// MetadataKeyToDelete names one top-level metadata key to remove as part of
+	// this release. It is applied only after the release's existing ownership
+	// and row-version guards succeed, and shares its guarded row write, event,
+	// and version snapshot. The empty string means no metadata key is removed.
+	MetadataKeyToDelete string
 }
 
 // ReleaseResult reports one release as a detached post-state snapshot.

@@ -135,7 +135,7 @@ func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture R
 	}
 
 	_, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
-		Actor: "releaser-stranger", IssueID: id, MetadataKeysToDelete: []string{"wip_paths"},
+		Actor: "releaser-stranger", IssueID: id, MetadataKeyToDelete: "wip_paths",
 	})
 	if !errors.Is(err, publicops.ErrNotOwner) {
 		t.Fatalf("Release() with cleanup by a stranger error = %v, want ErrNotOwner", err)
@@ -157,7 +157,7 @@ func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture R
 	staleHolder := "releaser-stale-holder"
 	_, err = fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
 		Actor: "releaser-supervisor", IssueID: id, ExpectedAssignee: &staleHolder,
-		MetadataKeysToDelete: []string{"wip_paths"},
+		MetadataKeyToDelete: "wip_paths",
 	})
 	if !errors.Is(err, publicops.ErrAssigneeMismatch) {
 		t.Fatalf("Release() with cleanup and stale assignee error = %v, want ErrAssigneeMismatch", err)
@@ -172,7 +172,7 @@ func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture R
 	expectedHolder := releaserHolder
 	result, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
 		Actor: "releaser-supervisor", IssueID: id, ExpectedAssignee: &expectedHolder,
-		MetadataKeysToDelete: []string{"wip_paths"},
+		MetadataKeyToDelete: "wip_paths",
 	})
 	if err != nil {
 		t.Fatalf("Release() error = %v", err)

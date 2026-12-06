@@ -67,7 +67,20 @@ func TestUnclaimCommand_Flags(t *testing.T) {
 	if unsetMetadataFlag == nil {
 		t.Fatal("unset-metadata flag should be defined")
 	}
-	if unsetMetadataFlag.Value.Type() != "stringArray" {
-		t.Errorf("expected unset-metadata type stringArray, got %q", unsetMetadataFlag.Value.Type())
+	if unsetMetadataFlag.Value.Type() != "string" {
+		t.Errorf("expected unset-metadata type string, got %q", unsetMetadataFlag.Value.Type())
+	}
+}
+
+func TestUnclaimRejectsEmptyUnsetMetadata(t *testing.T) {
+	if err := unclaimCmd.Flags().Set("unset-metadata", ""); err != nil {
+		t.Fatalf("set --unset-metadata: %v", err)
+	}
+	t.Cleanup(func() {
+		unclaimCmd.Flags().Set("unset-metadata", "")
+		unclaimCmd.Flags().Lookup("unset-metadata").Changed = false
+	})
+	if err := unclaimCmd.RunE(unclaimCmd, []string{"bd-1"}); err == nil {
+		t.Fatal("RunE() succeeded with an explicitly empty metadata key")
 	}
 }

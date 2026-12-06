@@ -39,7 +39,7 @@ type unclaimProxiedResult struct {
 // not invent one, because a proxied exit code that differs from the embedded
 // one for the same refusal is exactly the divergence this lane exists to
 // prevent.
-func runUnclaimProxiedServer(ctx context.Context, args []string, reason string, force bool, expectedAssignee string, metadataKeys []string) error {
+func runUnclaimProxiedServer(ctx context.Context, args []string, reason string, force bool, expectedAssignee, metadataKey string) error {
 	if uowProvider == nil {
 		return HandleError("proxied-server UOW provider not initialized")
 	}
@@ -68,7 +68,7 @@ func runUnclaimProxiedServer(ctx context.Context, args []string, reason string, 
 			continue
 		}
 		fullID := issue.ID
-		req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeysToDelete: metadataKeys}
+		req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeyToDelete: metadataKey}
 		if expectedAssignee != "" {
 			req.ExpectedAssignee = &expectedAssignee
 		}

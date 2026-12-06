@@ -36,7 +36,7 @@ specific worker's issue without ever clobbering someone else's live claim.
 --if-assignee requires a non-empty assignee and cannot be combined with --force
 (they encode contradictory intent).
 
-Repeat --unset-metadata to remove top-level metadata keys in the same guarded
+--unset-metadata removes one top-level metadata key in the same guarded
 release. A rejected release leaves the issue and its metadata unchanged.
 
 Exit status: 0 when every issue was released; 1 when any release failed
@@ -50,7 +50,10 @@ Examples:
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
-		metadataKeys, _ := cmd.Flags().GetStringArray("unset-metadata")
+		metadataKey, _ := cmd.Flags().GetString("unset-metadata")
+		if cmd.Flags().Changed("unset-metadata") && metadataKey == "" {
+			return HandleErrorRespectJSON("--unset-metadata requires a non-empty metadata key")
+		}
 		force, _ := cmd.Flags().GetBool("force")
 		ifAssignee, _ := cmd.Flags().GetString("if-assignee")
 		// A conditional release is selected by the presence of --if-assignee, not
@@ -72,7 +75,7 @@ Examples:
 			if conditional {
 				expected = ifAssignee
 			}
-			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected, metadataKeys)
+			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected, metadataKey)
 		}
 
 		ctx := rootCtx
@@ -102,7 +105,7 @@ Examples:
 				result.Close()
 				continue
 			}
-			req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeysToDelete: metadataKeys}
+			req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeyToDelete: metadataKey}
 			if conditional {
 				req.ExpectedAssignee = &ifAssignee
 			}
@@ -158,7 +161,7 @@ Examples:
 
 func init() {
 	unclaimCmd.Flags().StringP("reason", "r", "", "Reason for unclaiming")
-	unclaimCmd.Flags().StringArray("unset-metadata", nil, "Remove a metadata key as part of the release (repeatable)")
+	unclaimCmd.Flags().String("unset-metadata", "", "Remove one metadata key as part of the release")
 	unclaimCmd.Flags().Bool("force", false, "Release the claim even if held by a different actor (admin/reaper use)")
 	unclaimCmd.Flags().String("if-assignee", "", "Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)")
 	// --force (unconditional bypass of the ownership check) and --if-assignee
