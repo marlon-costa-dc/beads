@@ -90,9 +90,9 @@ func ReleaseIssueInTx(ctx context.Context, tx DBTX, req publicops.ReleaseRequest
 	// Both copies WERE written, and both were deleted after a mutation removing
 	// them left the whole contract green.
 	if req.ExpectedAssignee != nil {
-		err = UnclaimIssueIfAssigneeInTx(ctx, tx, req.IssueID, req.Actor, *req.ExpectedAssignee)
+		err = unclaimIssueIfAssigneeInTx(ctx, tx, req.IssueID, req.Actor, *req.ExpectedAssignee, req.MetadataKeysToDelete)
 	} else {
-		err = UnclaimIssueInTx(ctx, tx, req.IssueID, req.Actor, req.Force)
+		err = unclaimIssueInTx(ctx, tx, req.IssueID, req.Actor, req.Force, req.MetadataKeysToDelete)
 	}
 	if err != nil {
 		return publicops.ReleaseResult{}, ReleaseWrite{}, err

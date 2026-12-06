@@ -33,6 +33,10 @@ import (
 //
 //nolint:gosec // G201: table names come from WispTableRouting (hardcoded constants)
 func UnclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, force bool) error {
+	return unclaimIssueInTx(ctx, tx, id, actor, force, nil)
+}
+
+func unclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, force bool, metadataKeysToDelete []string) error {
 	// Route to the correct table (issues/wisps) automatically, matching
 	// ClaimIssueInTx — a wisp claim lives in the wisp tables, so its release
 	// must update them too rather than no-op against the permanent issues table.
@@ -62,6 +66,10 @@ func UnclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, for
 		return fmt.Errorf("%w: %s is held by %s; coordinate with the holder — pass --force only if their claim is abandoned (crashed agent, expired lease)",
 			storage.ErrNotOwner, id, remedy.PrintedValue(oldIssue.Assignee))
 	}
+	metadata, metadataChanged, err := metadataAfterDelete(oldIssue.Metadata, metadataKeysToDelete)
+	if err != nil {
+		return fmt.Errorf("prepare metadata cleanup for %s: %w", id, err)
+	}
 
 	now := time.Now().UTC()
 
@@ -77,12 +85,21 @@ func UnclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, for
 	// spelling-sensitive string comparison in SQL. force does not exempt this
 	// check: force only widens WHO may unclaim, not whether the row is still
 	// the one we read.
-	result, err := tx.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE %s
-		SET assignee = '', status = 'open', updated_at = ?,
-		    started_at = NULL, row_lock = ?
+	set := "assignee = '', status = 'open', updated_at = ?, started_at = NULL"
+	args := []any{now}
+	updates := map[string]interface{}{"assignee": "", "status": "open"}
+	if metadataChanged {
+		set += ", metadata = ?"
+		args = append(args, string(metadata))
+		updates["metadata"] = string(metadata)
+	}
+	set += ", row_lock = ?"
+	args = append(args, freshRowLock(), id, oldIssue.RowVersion)
+	query := fmt.Sprintf(`
+		UPDATE %s SET %s
 		WHERE id = ? AND status IN ('open', 'in_progress') AND row_lock = ?
-	`, issueTable), now, freshRowLock(), id, oldIssue.RowVersion)
+	`, issueTable, set)
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to unclaim issue: %w", err)
 	}
@@ -107,7 +124,37 @@ func UnclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, for
 		return fmt.Errorf("failed to unclaim issue %s: no matching row", id)
 	}
 
-	return finishUnclaimInTx(ctx, tx, eventTable, id, actor, oldIssue)
+	return finishUnclaimInTx(ctx, tx, eventTable, id, actor, oldIssue, updates)
+}
+
+func metadataAfterDelete(raw json.RawMessage, keys []string) (json.RawMessage, bool, error) {
+	if len(keys) == 0 {
+		return nil, false, nil
+	}
+	metadata := make(map[string]json.RawMessage)
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			return nil, false, fmt.Errorf("decode metadata: %w", err)
+		}
+	}
+	changed := false
+	for _, key := range keys {
+		if _, ok := metadata[key]; ok {
+			delete(metadata, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	merged, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode metadata: %w", err)
+	}
+	if err := ValidateMetadataIfConfigured(json.RawMessage(merged)); err != nil {
+		return nil, false, err
+	}
+	return merged, true, nil
 }
 
 // finishUnclaimInTx applies the post-UPDATE half of a release shared by
@@ -115,15 +162,11 @@ func UnclaimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, for
 // no-op when none exists, e.g. a wisp or an open-but-assigned issue that was
 // never leased) and records the "unclaimed" event. The row mutation
 // (assignee/status/started_at/row_lock) must already have been applied in tx.
-func finishUnclaimInTx(ctx context.Context, tx DBTX, eventTable string, id string, actor string, oldIssue *types.Issue) error {
+func finishUnclaimInTx(ctx context.Context, tx DBTX, eventTable string, id string, actor string, oldIssue *types.Issue, updates map[string]interface{}) error {
 	if err := DeleteLeaseInTx(ctx, tx, id); err != nil {
 		return err
 	}
 
-	updates := map[string]interface{}{
-		"assignee": "",
-		"status":   "open",
-	}
 	// The pre-image of the two fields a release changes, like claimed: the
 	// whole old issue cost 5-6 KB per release for a two-field change.
 	oldData := ChangedFieldsPreImage(oldIssue, updates)
@@ -159,6 +202,10 @@ func finishUnclaimInTx(ctx context.Context, tx DBTX, eventTable string, id strin
 //
 //nolint:gosec // G201: table names come from WispTableRouting (hardcoded constants)
 func UnclaimIssueIfAssigneeInTx(ctx context.Context, tx DBTX, id string, actor string, expectedAssignee string) error {
+	return unclaimIssueIfAssigneeInTx(ctx, tx, id, actor, expectedAssignee, nil)
+}
+
+func unclaimIssueIfAssigneeInTx(ctx context.Context, tx DBTX, id string, actor string, expectedAssignee string, metadataKeysToDelete []string) error {
 	if expectedAssignee == "" {
 		return fmt.Errorf("conditional unclaim of %s: expected assignee must not be empty (use UnclaimIssueInTx for an unconditional release)", id)
 	}
@@ -188,6 +235,10 @@ func UnclaimIssueIfAssigneeInTx(ctx context.Context, tx DBTX, id string, actor s
 	if !actorMatches(oldIssue.Assignee, expectedAssignee) {
 		return fmt.Errorf("%w: %s is held by %q, expected %q", storage.ErrAssigneeMismatch, id, oldIssue.Assignee, expectedAssignee)
 	}
+	metadata, metadataChanged, err := metadataAfterDelete(oldIssue.Metadata, metadataKeysToDelete)
+	if err != nil {
+		return fmt.Errorf("prepare metadata cleanup for %s: %w", id, err)
+	}
 
 	now := time.Now().UTC()
 
@@ -201,12 +252,21 @@ func UnclaimIssueIfAssigneeInTx(ctx context.Context, tx DBTX, id string, actor s
 	// rewritten) while detecting a racing reclaim/close on the same row exactly
 	// as precisely as the old `assignee = <expectedAssignee>` predicate did,
 	// without embedding a spelling-sensitive string comparison in SQL.
-	result, err := tx.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE %s
-		SET assignee = '', status = 'open', updated_at = ?,
-		    started_at = NULL, row_lock = ?
+	set := "assignee = '', status = 'open', updated_at = ?, started_at = NULL"
+	args := []any{now}
+	updates := map[string]interface{}{"assignee": "", "status": "open"}
+	if metadataChanged {
+		set += ", metadata = ?"
+		args = append(args, string(metadata))
+		updates["metadata"] = string(metadata)
+	}
+	set += ", row_lock = ?"
+	args = append(args, freshRowLock(), id, oldIssue.RowVersion)
+	query := fmt.Sprintf(`
+		UPDATE %s SET %s
 		WHERE id = ? AND status IN ('open', 'in_progress') AND row_lock = ?
-	`, issueTable), now, freshRowLock(), id, oldIssue.RowVersion)
+	`, issueTable, set)
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to unclaim issue: %w", err)
 	}
@@ -232,5 +292,5 @@ func UnclaimIssueIfAssigneeInTx(ctx context.Context, tx DBTX, id string, actor s
 		return fmt.Errorf("failed to unclaim issue %s: no matching row", id)
 	}
 
-	return finishUnclaimInTx(ctx, tx, eventTable, id, actor, oldIssue)
+	return finishUnclaimInTx(ctx, tx, eventTable, id, actor, oldIssue, updates)
 }

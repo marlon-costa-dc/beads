@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/issueops"
 )
 
@@ -44,6 +45,16 @@ func ValidateReleaseRequest(in issueops.ReleaseRequest) error {
 			return fmt.Errorf("%w: force releases whoever holds the issue and expected-assignee releases only a named holder; a request cannot ask for both",
 				issueops.ErrValidation)
 		}
+	}
+	seen := make(map[string]struct{}, len(in.MetadataKeysToDelete))
+	for _, key := range in.MetadataKeysToDelete {
+		if err := storage.ValidateMetadataKey(key); err != nil {
+			return fmt.Errorf("%w: metadata key to delete: %v", issueops.ErrValidation, err)
+		}
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("%w: duplicate metadata key to delete %q", issueops.ErrValidation, key)
+		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }
