@@ -7358,6 +7358,9 @@ bd unclaim
     | --if-assignee requires a non-empty assignee and cannot be combined with --force
     | (they encode contradictory intent).
     |
+    | Repeat --unset-metadata to remove top-level metadata keys in the same guarded
+    | release. A rejected release leaves the issue and its metadata unchanged.
+    |
     | Exit status: 0 when every issue was released; 1 when any release failed
     | (including an --if-assignee mismatch).
     |
@@ -7369,6 +7372,7 @@ bd unclaim
   flag --force type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["force if-assignee"]} usage="Release the claim even if held by a different actor (admin/reaper use)"
   flag --if-assignee type=string default="" annotations={cobra_annotation_mutually_exclusive=["force if-assignee"]} usage="Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)"
   flag --reason -r type=string default="" usage="Reason for unclaiming"
+  flag --unset-metadata type=stringArray default="[]" usage="Remove a metadata key as part of the release (repeatable)"
 
 bd undefer
   use: "undefer [id...]"

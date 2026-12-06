@@ -63,4 +63,11 @@ func TestUnclaimCommand_Flags(t *testing.T) {
 	if ifAssigneeFlag.DefValue != "" {
 		t.Errorf("expected if-assignee default value '', got %q", ifAssigneeFlag.DefValue)
 	}
+	unsetMetadataFlag := unclaimCmd.Flags().Lookup("unset-metadata")
+	if unsetMetadataFlag == nil {
+		t.Fatal("unset-metadata flag should be defined")
+	}
+	if unsetMetadataFlag.Value.Type() != "stringArray" {
+		t.Errorf("expected unset-metadata type stringArray, got %q", unsetMetadataFlag.Value.Type())
+	}
 }

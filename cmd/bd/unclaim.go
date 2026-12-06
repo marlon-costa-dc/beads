@@ -8,6 +8,7 @@ import (
 	"github.com/steveyegge/beads/internal/remedy"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
+	"github.com/steveyegge/beads/issueops"
 )
 
 var unclaimCmd = &cobra.Command{
@@ -35,6 +36,9 @@ specific worker's issue without ever clobbering someone else's live claim.
 --if-assignee requires a non-empty assignee and cannot be combined with --force
 (they encode contradictory intent).
 
+Repeat --unset-metadata to remove top-level metadata keys in the same guarded
+release. A rejected release leaves the issue and its metadata unchanged.
+
 Exit status: 0 when every issue was released; 1 when any release failed
 (including an --if-assignee mismatch).
 
@@ -46,6 +50,7 @@ Examples:
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
+		metadataKeys, _ := cmd.Flags().GetStringArray("unset-metadata")
 		force, _ := cmd.Flags().GetBool("force")
 		ifAssignee, _ := cmd.Flags().GetString("if-assignee")
 		// A conditional release is selected by the presence of --if-assignee, not
@@ -67,7 +72,7 @@ Examples:
 			if conditional {
 				expected = ifAssignee
 			}
-			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected)
+			return runUnclaimProxiedServer(rootCtx, args, reason, force, expected, metadataKeys)
 		}
 
 		ctx := rootCtx
@@ -90,24 +95,26 @@ Examples:
 			fullID := result.ResolvedID
 			issueStore := result.Store
 
-			var unclaimErr error
-			if conditional {
-				unclaimErr = issueStore.UnclaimIssueIfAssignee(ctx, fullID, currentActor(), ifAssignee)
-			} else {
-				unclaimErr = issueStore.UnclaimIssue(ctx, fullID, currentActor(), force)
+			releaser, err := issueStore.Releaser()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(err))
+				hasError = true
+				result.Close()
+				continue
 			}
+			req := issueops.ReleaseRequest{Actor: currentActor(), IssueID: fullID, Force: force, MetadataKeysToDelete: metadataKeys}
+			if conditional {
+				req.ExpectedAssignee = &ifAssignee
+			}
+			released, unclaimErr := releaser.Release(ctx, req)
 			if unclaimErr != nil {
 				fmt.Fprintf(os.Stderr, "Error unclaiming %s: %s\n", fullID, remedy.PrintedMessage(unclaimErr))
 				hasError = true
-				// An unclaim whose routed commit failed left its release in
-				// the target's working set, where this run finds the issue
-				// unassigned. Nothing else commits a routed target, so
-				// commit the release here.
-				if result.Issue != nil && result.Issue.Assignee == "" {
-					if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
-						fmt.Fprintf(os.Stderr, "Error committing unclaim of %s: %v\n", fullID, err)
-					}
-				}
+				// Release owns its transaction and version commit. On an
+				// operational error the durable outcome may be indeterminate;
+				// result.Issue is the pre-release read, so it cannot establish
+				// what to commit. Return the error instead of attempting a
+				// second commit from stale state.
 				result.Close()
 				continue
 			}
@@ -115,21 +122,14 @@ Examples:
 			if reason != "" {
 				if _, err := issueStore.AddIssueComment(ctx, fullID, currentActor(), reason); err != nil {
 					fmt.Fprintf(os.Stderr, "Warning: failed to add reason comment: %v\n", err)
+				} else if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: failed to commit unclaim reason for %s: %v\n", fullID, err)
 				}
 			}
 
-			// A release whose commit failed is not reported as unclaimed.
-			if err := commitRoutedWrite(ctx, result, "unclaim"); err != nil {
-				fmt.Fprintf(os.Stderr, "Error committing unclaim of %s: %v\n", fullID, err)
-				hasError = true
-				result.Close()
-				continue
-			}
-
 			if jsonOutput {
-				updated, _ := issueStore.GetIssue(ctx, fullID)
-				if updated != nil {
-					unclaimedIssues = append(unclaimedIssues, updated)
+				if released.Issue != nil {
+					unclaimedIssues = append(unclaimedIssues, released.Issue)
 				}
 			} else {
 				reasonMsg := ""
@@ -158,6 +158,7 @@ Examples:
 
 func init() {
 	unclaimCmd.Flags().StringP("reason", "r", "", "Reason for unclaiming")
+	unclaimCmd.Flags().StringArray("unset-metadata", nil, "Remove a metadata key as part of the release (repeatable)")
 	unclaimCmd.Flags().Bool("force", false, "Release the claim even if held by a different actor (admin/reaper use)")
 	unclaimCmd.Flags().String("if-assignee", "", "Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)")
 	// --force (unconditional bypass of the ownership check) and --if-assignee

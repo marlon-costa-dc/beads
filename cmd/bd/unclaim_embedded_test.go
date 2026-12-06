@@ -124,6 +124,53 @@ func TestEmbeddedUnclaimSuccess(t *testing.T) {
 	})
 }
 
+func TestEmbeddedUnclaimUnsetMetadata(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	bd := buildEmbeddedBD(t)
+	dir, _, _ := bdInit(t, bd, "--prefix", "tu")
+	issue := bdCreate(t, bd, dir, "Release metadata", "--type", "task")
+	bdUpdate(t, bd, dir, issue.ID, "--claim")
+	bdUpdate(t, bd, dir, issue.ID, "--set-metadata", "wip_paths=work", "--set-metadata", "sibling=keep")
+
+	// A failed compare-and-swap must leave both the claim and metadata intact.
+	bdUnclaimFail(t, bd, dir, issue.ID, "--if-assignee", issue.Assignee+"-wrong", "--unset-metadata", "wip_paths")
+	got := bdShow(t, bd, dir, issue.ID)
+	if got.Assignee == "" {
+		t.Fatal("rejected release cleared the claim")
+	}
+	var metadata map[string]json.RawMessage
+	if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		t.Fatalf("decode metadata after rejected release: %v", err)
+	}
+	if string(metadata["wip_paths"]) != `"work"` || string(metadata["sibling"]) != `"keep"` {
+		t.Fatalf("rejected release changed metadata: %s", got.Metadata)
+	}
+
+	out := bdUnclaim(t, bd, dir, issue.ID, "--if-assignee", got.Assignee, "--unset-metadata", "wip_paths", "--reason", "finished work")
+	if !strings.Contains(out, "finished work") {
+		t.Fatalf("release output omitted reason: %s", out)
+	}
+	got = bdShow(t, bd, dir, issue.ID)
+	if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		t.Fatalf("decode metadata after release: %v", err)
+	}
+	if _, exists := metadata["wip_paths"]; exists {
+		t.Errorf("wip_paths remains after release: %s", got.Metadata)
+	}
+	if string(metadata["sibling"]) != `"keep"` {
+		t.Errorf("sibling metadata changed: %s", got.Metadata)
+	}
+	comments, err := bdRunWithFlockRetry(t, bd, dir, "comments", issue.ID, "--json")
+	if err != nil {
+		t.Fatalf("read comments: %v\n%s", err, comments)
+	}
+	if !strings.Contains(string(comments), "finished work") {
+		t.Errorf("reason comment was not persisted: %s", comments)
+	}
+}
+
 func TestEmbeddedUnclaimBatchAndRefusals(t *testing.T) {
 	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
 		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
