@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
 	publicops "github.com/steveyegge/beads/issueops"
 )
@@ -77,6 +78,9 @@ type ReleaserFixture struct {
 	IssuePrefix string
 	// Releaser is the surface under test.
 	Releaser publicops.Releaser
+	// MetadataKeyToDeleteSupported declares whether this backend supports the
+	// atomic metadata cleanup member on ReleaseRequest.
+	MetadataKeyToDeleteSupported bool
 	// CreateIssue seeds a durable issue in the issues plane. Cases seed
 	// Assignee, Status and StartedAt directly through it: a CLAIM is a property
 	// of the row, and this role only ever takes one away.
@@ -167,10 +171,9 @@ func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture R
 	}
 }
 
-// RunReleaserRemovesOneMetadataKey pins the storage-only cleanup extension to
-// ReleaseRequest.MetadataKeyToDelete. The HTTP wire does not publish this member
-// and has a separate refusal test; this contract is called only by storage
-// backends that implement the atomic release-and-cleanup operation.
+// RunReleaserRemovesOneMetadataKey pins the cleanup capability on each
+// Releaser implementation: supported backends remove only the named key, while
+// unsupported backends refuse without changing the claim or metadata.
 func RunReleaserRemovesOneMetadataKey(t *testing.T, ctx context.Context, fixture ReleaserFixture) {
 	t.Helper()
 	issue := releaserIssue(fixture, "metadata", "target", false)
@@ -181,6 +184,35 @@ func RunReleaserRemovesOneMetadataKey(t *testing.T, ctx context.Context, fixture
 	var metadataBefore string
 	if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &metadataBefore); err != nil {
 		t.Fatalf("read metadata before cleanup: %v", err)
+	}
+	versionBefore := releaserRowVersion(t, ctx, fixture, id)
+	leasesBefore := releaserScalar[int](t, ctx, fixture,
+		"SELECT COUNT(*) FROM leases WHERE issue_id = ?", id)
+
+	if !fixture.MetadataKeyToDeleteSupported {
+		_, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
+			Actor: releaserHolder, IssueID: id, MetadataKeyToDelete: "wip_paths",
+		})
+		var unsupported *storage.ErrUnsupported
+		if !errors.As(err, &unsupported) {
+			t.Fatalf("Release() with unsupported metadata cleanup error = %v, want *storage.ErrUnsupported", err)
+		}
+		var metadataAfter string
+		if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &metadataAfter); err != nil {
+			t.Fatalf("read metadata after unsupported cleanup: %v", err)
+		}
+		if metadataAfter != metadataBefore {
+			t.Errorf("unsupported cleanup changed metadata to %s, want unchanged %s", metadataAfter, metadataBefore)
+		}
+		releaserAssertRow(t, ctx, fixture, "issues", id, releaserHolder, types.StatusInProgress)
+		if got := releaserRowVersion(t, ctx, fixture, id); got != versionBefore {
+			t.Errorf("unsupported cleanup moved row version from %d to %d", versionBefore, got)
+		}
+		if leases := releaserScalar[int](t, ctx, fixture,
+			"SELECT COUNT(*) FROM leases WHERE issue_id = ?", id); leases != leasesBefore {
+			t.Errorf("unsupported cleanup changed lease rows from %d to %d", leasesBefore, leases)
+		}
+		return
 	}
 
 	_, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{

@@ -17,11 +17,12 @@ import (
 
 // The Releaser contract, run through the http client against a real bd serve.
 //
-// TWO OF THE ELEVEN ARE PARKED, and both parks are about the wire's refusal
+// TWO OF THE TWELVE ARE PARKED, and both parks are about the wire's refusal
 // VOCABULARY rather than about a member it cannot carry — the same shape the two
-// create parks have, and they retire the same way. The request itself maps
-// member for member: actor, the compare-and-set on the holder, force and the
-// path, with nothing left over and no W- row.
+// create parks have, and they retire the same way. The HTTP wire carries actor,
+// the compare-and-set on the holder, force and the path. MetadataKeyToDelete is
+// a local-only extension: the client refuses it as unsupported before dialing,
+// and the served contract pins that refusal and unchanged state.
 //
 //   - L-release-notclaimed. The role splits an unheld row (ErrNotClaimed) from a
 //     status the transition is not defined over (ErrNotReleasable); the wire
@@ -34,9 +35,9 @@ import (
 // BOTH PARKS HAVE A RUNNING PIN below asserting the degraded-but-real behavior —
 // the refusal is typed, it is the right refusal for the situation, and NOTHING IS
 // WRITTEN — so the ledger rows retire loudly rather than sitting behind a skip.
-// The rest of the contract crosses whole, including the two halves that are
-// easiest to get backwards: a matching expectation RELEASES a claim the caller
-// does not hold (a match replaces the fence), and the comparison is
+// The remaining supported behavior crosses whole, including the two halves
+// that are easiest to get backwards: a matching expectation RELEASES a claim
+// the caller does not hold (a match replaces the fence), and the comparison is
 // separator-insensitive and nothing else.
 
 // releaseParkBead is the bead the release-side parks cite. It is separate from
@@ -52,18 +53,23 @@ func newServedReleaserFixture(t *testing.T, prefix string) conformance.ReleaserF
 		t.Fatalf("Releaser(): %v", err)
 	}
 	return conformance.ReleaserFixture{
-		IssuePrefix:   env.prefix,
-		Releaser:      releaser,
-		CreateIssue:   env.createIssue,
-		CreateWisp:    env.createWisp,
-		QueryScalar:   env.queryScalar,
-		CountHistory:  env.countHistory,
-		CommitPending: env.commitPending,
+		IssuePrefix:                  env.prefix,
+		Releaser:                     releaser,
+		MetadataKeyToDeleteSupported: false,
+		CreateIssue:                  env.createIssue,
+		CreateWisp:                   env.createWisp,
+		QueryScalar:                  env.queryScalar,
+		CountHistory:                 env.countHistory,
+		CommitPending:                env.commitPending,
 	}
 }
 
 func TestServedReleaserReleasesItsOwnClaim(t *testing.T) {
 	conformance.RunReleaserReleasesItsOwnClaim(t, t.Context(), newServedReleaserFixture(t, "hrl1"))
+}
+
+func TestServedReleaserRefusesMetadataKeyDeletion(t *testing.T) {
+	conformance.RunReleaserRemovesOneMetadataKey(t, t.Context(), newServedReleaserFixture(t, "hrlm1"))
 }
 
 // TestServedReleaserRefusesAForeignClaimUntilForced is PARKED on
