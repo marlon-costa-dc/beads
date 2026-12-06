@@ -3,6 +3,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,12 +18,13 @@ func discoveryFixtureEnv(t *testing.T) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "GIT_") || name == "HOME" {
+		if strings.HasPrefix(name, "GIT_") || name == "HOME" || name == "LC_ALL" {
 			continue
 		}
 		env = append(env, kv)
 	}
 	return append(env, "HOME="+t.TempDir(), "GIT_CONFIG_NOSYSTEM=1",
+		"LC_ALL=C",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 }
@@ -45,7 +47,14 @@ func gitRevParse(t *testing.T, env []string, dir string) revParseResult {
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.Output()
 	if err != nil {
-		return revParseResult{notRepo: true}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("git rev-parse in %s: %v", dir, err)
+		}
+		if strings.Contains(string(exitErr.Stderr), "Stopping at filesystem boundary") {
+			return revParseResult{notRepo: true, notRepoErr: errNotGitRepositoryMountBoundary}
+		}
+		t.Fatalf("git rev-parse in %s: %v\n%s", dir, err, exitErr.Stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) != 3 {

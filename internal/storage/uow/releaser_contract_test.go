@@ -80,12 +80,13 @@ func newUOWReleaserFixture(t *testing.T, ctx context.Context, prefix string) con
 	}
 	kit := newUOWRoleFixtureKit(provider, prefix)
 	return conformance.ReleaserFixture{
-		IssuePrefix:   kit.IssuePrefix,
-		Releaser:      releaser,
-		CreateIssue:   kit.CreateIssue,
-		CreateWisp:    kit.CreateWisp,
-		QueryScalar:   kit.QueryScalar,
-		CountHistory:  kit.CountHistory,
-		CommitPending: uowCommitPending(provider),
+		IssuePrefix:                  kit.IssuePrefix,
+		Releaser:                     releaser,
+		MetadataKeyToDeleteSupported: true,
+		CreateIssue:                  kit.CreateIssue,
+		CreateWisp:                   kit.CreateWisp,
+		QueryScalar:                  kit.QueryScalar,
+		CountHistory:                 kit.CountHistory,
+		CommitPending:                uowCommitPending(provider),
 	}
 }

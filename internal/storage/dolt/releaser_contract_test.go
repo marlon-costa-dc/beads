@@ -82,12 +82,13 @@ func newDoltReleaserFixture(t *testing.T, prefix string) (conformance.ReleaserFi
 	}
 	kit := newDoltRoleFixtureKit(store, prefix)
 	return conformance.ReleaserFixture{
-		IssuePrefix:   kit.IssuePrefix,
-		Releaser:      releaser,
-		CreateIssue:   kit.CreateIssue,
-		CreateWisp:    kit.CreateWisp,
-		QueryScalar:   kit.QueryScalar,
-		CountHistory:  kit.CountHistory,
-		CommitPending: doltCommitPending(store),
+		IssuePrefix:                  kit.IssuePrefix,
+		Releaser:                     releaser,
+		MetadataKeyToDeleteSupported: true,
+		CreateIssue:                  kit.CreateIssue,
+		CreateWisp:                   kit.CreateWisp,
+		QueryScalar:                  kit.QueryScalar,
+		CountHistory:                 kit.CountHistory,
+		CommitPending:                doltCommitPending(store),
 	}, ctx, stop
 }

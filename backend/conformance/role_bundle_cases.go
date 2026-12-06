@@ -718,6 +718,7 @@ var roleContractCases = []roleContract{
 	roleCases("Releaser", "Releaser()", oncePerRole,
 		func(b RoleContractBundle) func(t *testing.T) *ReleaserFixture { return b.Releaser },
 		RunReleaserReleasesItsOwnClaim,
+		RunReleaserRemovesOneMetadataKey,
 		RunReleaserRefusesAForeignClaimUntilForced,
 		RunReleaserReleasesOnlyTheExpectedHolder,
 		RunReleaserRefusesAnUnheldIssue,
