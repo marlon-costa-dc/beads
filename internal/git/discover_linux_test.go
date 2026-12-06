@@ -51,8 +51,15 @@ func gitRevParse(t *testing.T, env []string, dir string) revParseResult {
 		if !errors.As(err, &exitErr) {
 			t.Fatalf("git rev-parse in %s: %v", dir, err)
 		}
+		if exitErr.ExitCode() != 128 {
+			t.Fatalf("git rev-parse in %s: unexpected exit %d\n%s", dir, exitErr.ExitCode(), exitErr.Stderr)
+		}
 		if strings.Contains(string(exitErr.Stderr), "Stopping at filesystem boundary") {
 			return revParseResult{notRepo: true, notRepoErr: errNotGitRepositoryMountBoundary}
+		}
+		if strings.TrimSpace(string(exitErr.Stderr)) ==
+			"fatal: not a git repository (or any of the parent directories): .git" {
+			return revParseResult{notRepo: true}
 		}
 		t.Fatalf("git rev-parse in %s: %v\n%s", dir, err, exitErr.Stderr)
 	}
