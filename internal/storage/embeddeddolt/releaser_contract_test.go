@@ -29,6 +29,9 @@ func TestReleaserContract(t *testing.T) {
 	t.Run("ReleasesItsOwnClaim", func(t *testing.T) {
 		conformance.RunReleaserReleasesItsOwnClaim(t, ctx, fixture)
 	})
+	t.Run("RemovesOneMetadataKey", func(t *testing.T) {
+		conformance.RunReleaserRemovesOneMetadataKey(t, ctx, fixture)
+	})
 	t.Run("RefusesAForeignClaimUntilForced", func(t *testing.T) {
 		conformance.RunReleaserRefusesAForeignClaimUntilForced(t, ctx, fixture)
 	})
