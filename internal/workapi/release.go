@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/issueops"
 )
 
@@ -43,6 +44,11 @@ func ValidateReleaseRequest(in issueops.ReleaseRequest) error {
 		if in.Force {
 			return fmt.Errorf("%w: force releases whoever holds the issue and expected-assignee releases only a named holder; a request cannot ask for both",
 				issueops.ErrValidation)
+		}
+	}
+	if in.MetadataKeyToDelete != "" {
+		if err := storage.ValidateMetadataKey(in.MetadataKeyToDelete); err != nil {
+			return fmt.Errorf("%w: metadata key to delete: %v", issueops.ErrValidation, err)
 		}
 	}
 	return nil

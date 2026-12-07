@@ -2,12 +2,14 @@ package conformance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
 	publicops "github.com/steveyegge/beads/issueops"
 )
@@ -76,6 +78,9 @@ type ReleaserFixture struct {
 	IssuePrefix string
 	// Releaser is the surface under test.
 	Releaser publicops.Releaser
+	// MetadataKeyToDeleteSupported declares whether this backend supports the
+	// atomic metadata cleanup member on ReleaseRequest.
+	MetadataKeyToDeleteSupported bool
 	// CreateIssue seeds a durable issue in the issues plane. Cases seed
 	// Assignee, Status and StartedAt directly through it: a CLAIM is a property
 	// of the row, and this role only ever takes one away.
@@ -120,7 +125,12 @@ type ReleaserFixture struct {
 // that makes the documented compose-and-continue loop diverge.
 func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture ReleaserFixture) {
 	t.Helper()
-	id := releaserSeedClaimed(t, ctx, fixture, "own", "target", false)
+	startedAt := time.Now().UTC().Add(-time.Hour)
+	issue := releaserIssue(fixture, "own", "target", false)
+	issue.Status = types.StatusInProgress
+	issue.Assignee = releaserHolder
+	issue.StartedAt = &startedAt
+	id := releaserSeed(t, ctx, fixture, issue)
 	before := releaserRowVersion(t, ctx, fixture, id)
 	if started := releaserScalar[int](t, ctx, fixture,
 		"SELECT COUNT(*) FROM issues WHERE id = ? AND started_at IS NOT NULL", id); started != 1 {
@@ -158,6 +168,114 @@ func RunReleaserReleasesItsOwnClaim(t *testing.T, ctx context.Context, fixture R
 	}
 	if result.Issue.Assignee != "" || result.Issue.Status != types.StatusOpen {
 		t.Errorf("snapshot = assignee %q status %q, want the released row", result.Issue.Assignee, result.Issue.Status)
+	}
+}
+
+// RunReleaserRemovesOneMetadataKey pins the cleanup capability on each
+// Releaser implementation: supported backends remove only the named key, while
+// unsupported backends refuse without changing the claim or metadata.
+func RunReleaserRemovesOneMetadataKey(t *testing.T, ctx context.Context, fixture ReleaserFixture) {
+	t.Helper()
+	issue := releaserIssue(fixture, "metadata", "target", false)
+	issue.Status = types.StatusInProgress
+	issue.Assignee = releaserHolder
+	issue.Metadata = json.RawMessage(`{"wip_paths":["src/a.go"],"keep":"value"}`)
+	id := releaserSeed(t, ctx, fixture, issue)
+	var metadataBefore string
+	if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &metadataBefore); err != nil {
+		t.Fatalf("read metadata before cleanup: %v", err)
+	}
+	versionBefore := releaserRowVersion(t, ctx, fixture, id)
+	leasesBefore := releaserScalar[int](t, ctx, fixture,
+		"SELECT COUNT(*) FROM leases WHERE issue_id = ?", id)
+
+	if !fixture.MetadataKeyToDeleteSupported {
+		_, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
+			Actor: releaserHolder, IssueID: id, MetadataKeyToDelete: "wip_paths",
+		})
+		var unsupported *storage.ErrUnsupported
+		if !errors.As(err, &unsupported) {
+			t.Fatalf("Release() with unsupported metadata cleanup error = %v, want *storage.ErrUnsupported", err)
+		}
+		var metadataAfter string
+		if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &metadataAfter); err != nil {
+			t.Fatalf("read metadata after unsupported cleanup: %v", err)
+		}
+		if metadataAfter != metadataBefore {
+			t.Errorf("unsupported cleanup changed metadata to %s, want unchanged %s", metadataAfter, metadataBefore)
+		}
+		releaserAssertRow(t, ctx, fixture, "issues", id, releaserHolder, types.StatusInProgress)
+		if got := releaserRowVersion(t, ctx, fixture, id); got != versionBefore {
+			t.Errorf("unsupported cleanup moved row version from %d to %d", versionBefore, got)
+		}
+		if leases := releaserScalar[int](t, ctx, fixture,
+			"SELECT COUNT(*) FROM leases WHERE issue_id = ?", id); leases != leasesBefore {
+			t.Errorf("unsupported cleanup changed lease rows from %d to %d", leasesBefore, leases)
+		}
+		return
+	}
+
+	_, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
+		Actor: "releaser-stranger", IssueID: id, MetadataKeyToDelete: "wip_paths",
+	})
+	if !errors.Is(err, publicops.ErrNotOwner) {
+		t.Fatalf("Release() with cleanup by a stranger error = %v, want ErrNotOwner", err)
+	}
+	var afterRefusal string
+	if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &afterRefusal); err != nil {
+		t.Fatalf("read metadata after refused cleanup: %v", err)
+	}
+	if afterRefusal != metadataBefore {
+		t.Fatalf("refused cleanup changed metadata to %s, want unchanged %s", afterRefusal, metadataBefore)
+	}
+	wrongHolder := "not-the-current-holder"
+	_, err = fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
+		Actor: "releaser-supervisor", IssueID: id, ExpectedAssignee: &wrongHolder,
+		MetadataKeyToDelete: "wip_paths",
+	})
+	if !errors.Is(err, publicops.ErrAssigneeMismatch) {
+		t.Fatalf("Release() with cleanup and stale assignee error = %v, want ErrAssigneeMismatch", err)
+	}
+	var afterCASRefusal string
+	if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &afterCASRefusal); err != nil {
+		t.Fatalf("read metadata after conditional refusal: %v", err)
+	}
+	if afterCASRefusal != metadataBefore {
+		t.Fatalf("conditional refusal changed metadata to %s, want unchanged %s", afterCASRefusal, metadataBefore)
+	}
+
+	result, err := fixture.Releaser.Release(ctx, publicops.ReleaseRequest{
+		Actor: releaserHolder, IssueID: id, MetadataKeyToDelete: "wip_paths",
+	})
+	if err != nil {
+		t.Fatalf("Release() with metadata cleanup: %v", err)
+	}
+	if result.Issue == nil {
+		t.Fatal("Release() with metadata cleanup returned no issue")
+	}
+	var metadataAfter string
+	if err := fixture.QueryScalar(ctx, "SELECT metadata FROM issues WHERE id = ?", []any{id}, &metadataAfter); err != nil {
+		t.Fatalf("read metadata after release: %v", err)
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(metadataAfter), &stored); err != nil {
+		t.Fatalf("decode metadata after release %s: %v", metadataAfter, err)
+	}
+	if _, exists := stored["wip_paths"]; exists {
+		t.Errorf("wip_paths survived release: %s", metadataAfter)
+	}
+	if string(stored["keep"]) != `"value"` {
+		t.Errorf("sibling metadata = %s, want %q", stored["keep"], `"value"`)
+	}
+	var snapshot map[string]json.RawMessage
+	if err := json.Unmarshal(result.Issue.Metadata, &snapshot); err != nil {
+		t.Fatalf("decode release result metadata %s: %v", result.Issue.Metadata, err)
+	}
+	if _, exists := snapshot["wip_paths"]; exists {
+		t.Errorf("wip_paths survived in release result snapshot: %s", result.Issue.Metadata)
+	}
+	if string(snapshot["keep"]) != `"value"` {
+		t.Errorf("release result sibling metadata = %s, want %q", snapshot["keep"], `"value"`)
 	}
 }
 

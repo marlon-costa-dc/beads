@@ -132,14 +132,30 @@ verify_binary_version() {
 normalize_export() {
     jq -S -s '
         def stamp:
-            if type != "string" or (test("\\.[0-9]+Z$") | not) then .
+            if type != "string" then .
             else
                 . as $raw
-                | (
-                    (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
-                    + (if ($raw | test("\\.[5-9][0-9]*Z$")) then 1 else 0 end)
-                  )
-                | todateiso8601
+                | ((try capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<fraction>\\.[0-9]+)?(?<zone>Z|[+-][0-9]{2}:[0-9]{2})$") catch null) // null) as $parts
+                | if $parts == null then $raw
+                  elif $parts.zone != "Z" and
+                       (($parts.zone[1:3] | tonumber) > 23 or ($parts.zone[4:6] | tonumber) > 59) then $raw
+                  else
+                    (try (
+                        ($parts.base | strptime("%Y-%m-%dT%H:%M:%S") | mktime) as $wall
+                        | if ($wall | todateiso8601) != ($parts.base + "Z") then null
+                          else
+                            (if $parts.zone == "Z" then 0 else
+                                (($parts.zone[1:3] | tonumber) * 3600 + ($parts.zone[4:6] | tonumber) * 60)
+                                * (if $parts.zone[0:1] == "+" then 1 else -1 end)
+                             end) as $offset
+                            | ($wall - $offset +
+                                (if $parts.fraction == null then 0
+                                 elif ($parts.fraction[1:2] | tonumber) >= 5 then 1 else 0 end))
+                            | todateiso8601
+                          end
+                      ) catch null) as $normalized
+                    | if $normalized == null then $raw else $normalized end
+                  end
             end;
         def normalize_times:
             reduce ["created_at", "updated_at", "started_at", "closed_at",

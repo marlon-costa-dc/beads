@@ -12,6 +12,7 @@ import (
 
 	"github.com/steveyegge/beads/internal/httpapi/apigen"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"github.com/steveyegge/beads/internal/storage"
 	storeops "github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/workapi"
@@ -232,6 +233,23 @@ func TestReleaseRefusesBeforeTheDial(t *testing.T) {
 				t.Errorf("a request the role calls invalid reached the server: %v", w.calls)
 			}
 		})
+	}
+}
+
+func TestReleaseRefusesMetadataDeletionBeforeTheDial(t *testing.T) {
+	w := &stubWire{}
+	_, err := releaserRole(t, w).Release(context.Background(), issueops.ReleaseRequest{
+		Actor: "holder", IssueID: "bd-1", MetadataKeyToDelete: "release_marker",
+	})
+	var unsupported *storage.ErrUnsupported
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("Release() error = %v, want *storage.ErrUnsupported", err)
+	}
+	if unsupported.Op != "Releaser.Release" {
+		t.Errorf("ErrUnsupported.Op = %q, want Releaser.Release", unsupported.Op)
+	}
+	if len(w.calls) != 0 {
+		t.Errorf("unsupported metadata deletion reached the server: %v", w.calls)
 	}
 }
 
