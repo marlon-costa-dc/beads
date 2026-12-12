@@ -52,6 +52,47 @@ func TestProxiedServerUnclaim(t *testing.T) {
 		}
 	})
 
+	t.Run("unclaim_unset_metadata_and_reason", func(t *testing.T) {
+		issue := bdProxiedCreate(t, bd, p.dir, "Release metadata", "--type", "task")
+		bdProxiedUpdate(t, bd, p.dir, issue.ID, "--claim")
+		bdProxiedUpdate(t, bd, p.dir, issue.ID, "--set-metadata", "wip_paths=work", "--set-metadata", "sibling=keep")
+
+		_, _, err := bdProxiedRunBuffers(t, bd, p.dir, "unclaim", issue.ID, "--if-assignee", issue.Assignee+"-wrong", "--unset-metadata", "wip_paths")
+		if err == nil {
+			t.Fatal("expected mismatched holder to reject release")
+		}
+		got := bdProxiedShow(t, bd, p.dir, issue.ID)
+		if got.Assignee == "" {
+			t.Fatal("rejected release cleared the claim")
+		}
+		var beforeMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &beforeMetadata); err != nil {
+			t.Fatalf("decode metadata after rejected release: %v", err)
+		}
+		if string(beforeMetadata["wip_paths"]) != `"work"` || string(beforeMetadata["sibling"]) != `"keep"` {
+			t.Fatalf("rejected release changed metadata: %s", got.Metadata)
+		}
+
+		if out, err := bdProxiedRun(t, bd, p.dir, "unclaim", issue.ID, "--if-assignee", got.Assignee, "--unset-metadata", "wip_paths", "--reason", "finished work"); err != nil {
+			t.Fatalf("unclaim with metadata removal: %v\n%s", err, out)
+		}
+		got = bdProxiedShow(t, bd, p.dir, issue.ID)
+		var afterMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &afterMetadata); err != nil {
+			t.Fatalf("decode metadata after release: %v", err)
+		}
+		if _, exists := afterMetadata["wip_paths"]; exists {
+			t.Errorf("wip_paths remains after release: %s", got.Metadata)
+		}
+		if string(afterMetadata["sibling"]) != `"keep"` {
+			t.Errorf("sibling metadata changed: %s", got.Metadata)
+		}
+		out, err := bdProxiedRun(t, bd, p.dir, "comments", issue.ID, "--json")
+		if err != nil || !strings.Contains(string(out), "finished work") {
+			t.Errorf("reason comment was not persisted: err=%v output=%s", err, out)
+		}
+	})
+
 	t.Run("unclaim_unassigned_errors", func(t *testing.T) {
 		b := bdProxiedCreate(t, bd, p.dir, "Never claimed", "--type", "task")
 		stdout, stderr, _ := bdProxiedRunBuffers(t, bd, p.dir, "unclaim", b.ID)

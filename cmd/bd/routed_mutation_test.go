@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -578,17 +580,20 @@ func TestAutoRouteMissWithoutMetadataIgnoresEnv(t *testing.T) {
 	}
 }
 
-// TestRoutedWriteRetryCommitsFailedCommit pins that the retry of a routed write
-// whose commit failed commits it. The write reaches the target's working set
-// before the commit runs, so the retry finds the issue already released or
-// closed and refuses; nothing else commits a routed target, so the refusal
-// commits the pending write first. The run whose commit failed reports no
-// success: bd unclaim neither prints the release nor emits it in --json. The
-// launcher and the rig are embedded, and the commit fails on an invalid
-// auto-commit mode, after the write.
+// TestRoutedWriteRetryCommitsFailedCommit pins that a retry of a legacy routed
+// write whose commit failed commits the pending write, while an unset-metadata
+// retry does not commit after its CAS refusal. The run whose commit failed
+// reports no success. The launcher and rig are embedded, and the commit fails
+// on an invalid auto-commit mode, after the write.
 func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 	saveStorageMode(t)
 	saveAndRestoreGlobals(t)
+	unsetMetadataFlag := unclaimCmd.Flags().Lookup("unset-metadata")
+	savedUnsetMetadata, savedUnsetMetadataChanged := unsetMetadataFlag.Value.String(), unsetMetadataFlag.Changed
+	t.Cleanup(func() {
+		_ = unclaimCmd.Flags().Set("unset-metadata", savedUnsetMetadata)
+		unsetMetadataFlag.Changed = savedUnsetMetadataChanged
+	})
 	serverMode, proxiedServerMode = false, false
 	t.Setenv("BEADS_DOLT_SERVER_MODE", "")
 	t.Setenv("BEADS_DOLT_SERVER_HOST", "")
@@ -626,6 +631,8 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 	for _, issue := range []*types.Issue{
 		{ID: "gt-rel1", Status: types.StatusInProgress, Assignee: "alice"},
 		{ID: "gt-rel2", Status: types.StatusInProgress, Assignee: "alice"},
+		{ID: "gt-rel3", Status: types.StatusInProgress, Assignee: "alice", Metadata: json.RawMessage(`{"wip_paths":"work","sibling":"keep"}`)},
+		{ID: "gt-rel4", Status: types.StatusInProgress, Assignee: "alice", Metadata: json.RawMessage(`{"wip_paths":"work","sibling":"keep"}`)},
 		{ID: "gt-resp", Status: types.StatusOpen},
 		{ID: "gt-dism", Status: types.StatusOpen},
 	} {
@@ -661,25 +668,114 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 	dbPath = filepath.Join(townBeadsDir, "dolt")
 	t.Chdir(tmpDir)
 
-	unclaim := func(id string) error { return unclaimCmd.RunE(unclaimCmd, []string{id}) }
+	unclaim := func(id string) error {
+		if err := unclaimCmd.Flags().Set("unset-metadata", ""); err != nil {
+			return err
+		}
+		unclaimCmd.Flags().Lookup("unset-metadata").Changed = false
+		return unclaimCmd.RunE(unclaimCmd, []string{id})
+	}
 	released := func(issue *types.Issue) bool { return issue.Assignee == "" && issue.Status == types.StatusOpen }
 	closed := func(issue *types.Issue) bool { return issue.Status == types.StatusClosed }
+	readCommittedMetadata := func(t *testing.T, id string) map[string]string {
+		t.Helper()
+		db, cleanup, err := embeddeddolt.OpenSQL(t.Context(), filepath.Join(rigBeadsDir, "embeddeddolt"), "rig", "main")
+		if err != nil {
+			t.Fatalf("open rig HEAD for metadata: %v", err)
+		}
+		defer func() { _ = cleanup() }()
+		var rawMetadata sql.NullString
+		if err := db.QueryRowContext(t.Context(), "SELECT metadata FROM issues AS OF 'HEAD' WHERE id = ?", id).Scan(&rawMetadata); err != nil {
+			t.Fatalf("read %s metadata at rig HEAD: %v", id, err)
+		}
+		if !rawMetadata.Valid {
+			t.Fatalf("metadata at rig HEAD is NULL for %s", id)
+		}
+		var metadata map[string]string
+		if err := json.Unmarshal([]byte(rawMetadata.String), &metadata); err != nil {
+			t.Fatalf("decode committed metadata: %v", err)
+		}
+		return metadata
+	}
+	assertMetadataRetained := func(t *testing.T, id string) {
+		t.Helper()
+		metadata := readCommittedMetadata(t, id)
+		if metadata["wip_paths"] != "work" || metadata["sibling"] != "keep" {
+			t.Fatalf("committed metadata changed: %v", metadata)
+		}
+	}
+	readWorkingIssue := func(t *testing.T, id string) *types.Issue {
+		t.Helper()
+		working, err := embeddeddolt.Open(ctx, rigBeadsDir, "rig", "main")
+		if err != nil {
+			t.Fatalf("open rig working set: %v", err)
+		}
+		defer func() { _ = working.Close() }()
+		issue, err := working.GetIssue(ctx, id)
+		if err != nil {
+			t.Fatalf("read %s from rig working set: %v", id, err)
+		}
+		return issue
+	}
+	assertWorkingMetadataRemoved := func(t *testing.T, id string) {
+		t.Helper()
+		issue := readWorkingIssue(t, id)
+		var metadata map[string]string
+		if err := json.Unmarshal(issue.Metadata, &metadata); err != nil {
+			t.Fatalf("decode working metadata: %v", err)
+		}
+		if _, exists := metadata["wip_paths"]; exists {
+			t.Fatalf("wip_paths remains in the working set: %s", issue.Metadata)
+		}
+		if issue.Assignee != "" || issue.Status != types.StatusOpen || metadata["sibling"] != "keep" {
+			t.Fatalf("working release state = issue %s, metadata %v; want unclaimed with only sibling metadata", issue.Assignee, metadata)
+		}
+	}
+	// The successful routed path uses the same metadata harness and commits
+	// even though no optional reason comment is requested.
+	t.Run("unclaim --unset-metadata without reason", func(t *testing.T) {
+		jsonOutput = false
+		doltAutoCommit = string(doltAutoCommitOn)
+		if err := unclaimCmd.Flags().Set("unset-metadata", "wip_paths"); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		stdout, _ := captureStdio(t, func() { err = unclaimCmd.RunE(unclaimCmd, []string{"gt-rel4"}) })
+		if err != nil || !strings.Contains(stdout, "Unclaimed gt-rel4") {
+			t.Fatalf("successful routed release: err = %v, stdout = %q", err, stdout)
+		}
+		issue := committedIssue(t, rigBeadsDir, "rig", "gt-rel4")
+		metadata := readCommittedMetadata(t, "gt-rel4")
+		if _, exists := metadata["wip_paths"]; exists {
+			t.Fatalf("wip_paths remains after committed release: %v", metadata)
+		}
+		if issue.Assignee != "" || issue.Status != types.StatusOpen || metadata["sibling"] != "keep" {
+			t.Fatalf("committed release state = issue %s, metadata %v; want unclaimed with only sibling metadata", issue.Assignee, metadata)
+		}
+	})
 	cases := []struct {
-		name    string
-		id      string
-		json    bool
-		run     func(id string) error
-		written func(*types.Issue) bool
-		refusal string // the retry's, on the write it finds pending
+		name                      string
+		id                        string
+		json                      bool
+		run                       func(id string) error
+		written                   func(*types.Issue) bool
+		refusal                   string // the retry's, on the write it finds pending
+		retryRefusesWithoutCommit bool
 	}{
-		{"unclaim", "gt-rel1", false, unclaim, released, "issue gt-rel1 is not assigned"},
-		{"unclaim --json", "gt-rel2", true, unclaim, released, "issue gt-rel2 is not assigned"},
+		{"unclaim", "gt-rel1", false, unclaim, released, "issue gt-rel1 is not assigned", false},
+		{"unclaim --json", "gt-rel2", true, unclaim, released, "issue gt-rel2 is not assigned", false},
 		{"human respond", "gt-resp", false, func(id string) error {
 			return humanRespondCmd.RunE(humanRespondCmd, []string{id, "approved"})
-		}, closed, "issue gt-resp is already closed"},
+		}, closed, "issue gt-resp is already closed", false},
 		{"human dismiss", "gt-dism", false, func(id string) error {
 			return humanDismissCmd.RunE(humanDismissCmd, []string{id})
-		}, closed, "issue gt-dism is already closed"},
+		}, closed, "issue gt-dism is already closed", false},
+		{"unclaim --unset-metadata", "gt-rel3", false, func(id string) error {
+			if err := unclaimCmd.Flags().Set("unset-metadata", "wip_paths"); err != nil {
+				return err
+			}
+			return unclaimCmd.RunE(unclaimCmd, []string{id})
+		}, released, "issue holds no claim", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -700,14 +796,26 @@ func TestRoutedWriteRetryCommitsFailedCommit(t *testing.T) {
 			if tc.written(committedIssue(t, rigBeadsDir, "rig", tc.id)) {
 				t.Fatalf("%s: the rig's HEAD holds the write whose commit failed", tc.id)
 			}
+			if tc.id == "gt-rel3" {
+				assertMetadataRetained(t, tc.id)
+				assertWorkingMetadataRemoved(t, tc.id)
+			}
 
 			doltAutoCommit = string(doltAutoCommitOn)
 			_, stderr = run()
 			if err == nil || !strings.Contains(stderr, tc.refusal) {
 				t.Fatalf("retry: err = %v, stderr = %q; want the refusal %q", err, stderr, tc.refusal)
 			}
-			if !tc.written(committedIssue(t, rigBeadsDir, "rig", tc.id)) {
+			committed := tc.written(committedIssue(t, rigBeadsDir, "rig", tc.id))
+			if tc.retryRefusesWithoutCommit && committed {
+				t.Fatalf("%s: the retry committed a write after refusing the release", tc.id)
+			}
+			if !tc.retryRefusesWithoutCommit && !committed {
 				t.Fatalf("%s: the retry left the write uncommitted", tc.id)
+			}
+			if tc.id == "gt-rel3" {
+				assertMetadataRetained(t, tc.id)
+				assertWorkingMetadataRemoved(t, tc.id)
 			}
 		})
 	}
