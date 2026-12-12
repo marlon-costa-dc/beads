@@ -133,11 +133,11 @@ func TestEmbeddedUnclaimSuccess(t *testing.T) {
 		if got.Assignee == "" {
 			t.Fatal("rejected release cleared the claim")
 		}
-		var metadata map[string]json.RawMessage
-		if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		var beforeMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &beforeMetadata); err != nil {
 			t.Fatalf("decode metadata after rejected release: %v", err)
 		}
-		if string(metadata["wip_paths"]) != `"work"` || string(metadata["sibling"]) != `"keep"` {
+		if string(beforeMetadata["wip_paths"]) != `"work"` || string(beforeMetadata["sibling"]) != `"keep"` {
 			t.Fatalf("rejected release changed metadata: %s", got.Metadata)
 		}
 
@@ -146,13 +146,14 @@ func TestEmbeddedUnclaimSuccess(t *testing.T) {
 			t.Fatalf("release output omitted reason: %s", out)
 		}
 		got = bdShow(t, bd, dir, issue.ID)
-		if err := json.Unmarshal(got.Metadata, &metadata); err != nil {
+		var afterMetadata map[string]json.RawMessage
+		if err := json.Unmarshal(got.Metadata, &afterMetadata); err != nil {
 			t.Fatalf("decode metadata after release: %v", err)
 		}
-		if _, exists := metadata["wip_paths"]; exists {
+		if _, exists := afterMetadata["wip_paths"]; exists {
 			t.Errorf("wip_paths remains after release: %s", got.Metadata)
 		}
-		if string(metadata["sibling"]) != `"keep"` {
+		if string(afterMetadata["sibling"]) != `"keep"` {
 			t.Errorf("sibling metadata changed: %s", got.Metadata)
 		}
 		comments, err := bdRunWithFlockRetry(t, bd, dir, "comments", issue.ID, "--json")
