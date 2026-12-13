@@ -463,6 +463,25 @@
             ]
           }
         ]
+      },
+      {
+        "group": "Planning",
+        "pages": [
+          "plano",
+          {
+            "group": "Components",
+            "pages": [
+              "plano/01-cli-e-comandos",
+              "plano/02-modelo-de-issues-e-grafo",
+              "plano/03-workflows-formulas-molecules-e-gates",
+              "plano/04-armazenamento-dolt-schema-e-ciclo-do-servidor",
+              "plano/05-api-http-serve-e-bdp",
+              "plano/06-integracoes-distribuicao-e-mcp",
+              "plano/07-doctor-manutencao-e-saude",
+              "plano/08-build-testes-ci-e-governanca-de-fork"
+            ]
+          }
+        ]
       }
     ]
   }
