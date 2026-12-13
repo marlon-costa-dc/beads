@@ -56,6 +56,14 @@ endif
 # Default target
 all: build
 
+## setup: prepare a fresh checkout for work; the wip lifecycle runs it when a lane starts.
+# `make install` is the documented bootstrap, but it rewrites the host install and
+# checks origin/main, which a lane cut from an integration branch must not require.
+setup:
+	go mod download
+
+.PHONY: setup
+
 # Build and test engine. Bazel is what CI gates on: .github/workflows/bazel.yml
 # runs `bazel test` lanes on rbe-west, and nogo (lint + vet), formatting and
 # the repository guards are Bazel targets there. The primary targets (test,
