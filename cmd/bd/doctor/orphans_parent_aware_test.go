@@ -97,6 +97,43 @@ func TestFindOrphanedIssues_ExcludesParentedIssues(t *testing.T) {
 	}
 }
 
+func TestFindOrphanedIssues_ExactCandidateReferences(t *testing.T) {
+	dir := setupGitRepo(t)
+	commit := exec.Command("git", "-c", "user.email=bd@test.local", "-c", "user.name=bd",
+		"commit", "--allow-empty", "-m", "implemented (team-x-wisp-yo7) (team-x-wisp-ods) (team-x-abc.1) "+
+			"(team-x-custom-part-42) (other-abc) team-x-loose (team-x-abc.10)")
+	commit.Dir = dir
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit failed: %v\n%s", err, out)
+	}
+
+	provider := &mockOrphanProvider{
+		issues: []*types.Issue{
+			{ID: "team-x-wisp-yo7", Status: types.StatusOpen},
+			{ID: "team-x-wisp-ods", Status: types.StatusInProgress},
+			{ID: "team-x-abc.1", Status: types.StatusOpen},
+			{ID: "team-x-custom-part-42", Status: types.StatusOpen},
+			{ID: "team-x-loose", Status: types.StatusOpen},
+			{ID: "team-x-abc", Status: types.StatusOpen},
+			{ID: "other-abc", Status: types.StatusOpen},
+		},
+		parented: map[string]bool{"team-x-wisp-ods": true},
+		prefix:   func(context.Context) (string, error) { return "team-x", nil },
+	}
+	orphans, err := FindOrphanedIssues(t.Context(), dir, provider)
+	if err != nil {
+		t.Fatalf("FindOrphanedIssues returned error: %v", err)
+	}
+	var got []string
+	for _, orphan := range orphans {
+		got = append(got, orphan.IssueID)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"team-x-abc.1", "team-x-custom-part-42", "team-x-wisp-yo7"}) {
+		t.Fatalf("unexpected orphan IDs: %v", got)
+	}
+}
+
 func TestFindOrphanedIssues_Context(t *testing.T) {
 	dir := setupGitRepo(t)
 	for _, shorter := range []bool{false, true} {

@@ -24,6 +24,8 @@ func TestValidateReleaseRequest(t *testing.T) {
 		{"actor and id", issueops.ReleaseRequest{Actor: "agent-a", IssueID: "bd-1"}, false},
 		{"force", issueops.ReleaseRequest{Actor: "reaper", IssueID: "bd-1", Force: true}, false},
 		{"expected assignee", issueops.ReleaseRequest{Actor: "reaper", IssueID: "bd-1", ExpectedAssignee: &holder}, false},
+		{"metadata cleanup key", issueops.ReleaseRequest{Actor: "agent-a", IssueID: "bd-1", MetadataKeyToDelete: "wip_paths"}, false},
+		{"invalid metadata cleanup key", issueops.ReleaseRequest{Actor: "agent-a", IssueID: "bd-1", MetadataKeyToDelete: "bad key"}, true},
 		{"no actor", issueops.ReleaseRequest{IssueID: "bd-1"}, true},
 		{"blank actor", issueops.ReleaseRequest{Actor: "  ", IssueID: "bd-1"}, true},
 		{"no id", issueops.ReleaseRequest{Actor: "agent-a"}, true},
