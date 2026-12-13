@@ -918,6 +918,9 @@ func fixGitHooks(path string) error {
 	return fix.GitHooks(path)
 }
 
+// Match parenthesized references in commit subjects. The provider owns the ID format.
+var commitIssueReference = regexp.MustCompile(`\([^()\s]+\)`)
+
 // FindOrphanedIssues identifies issues referenced in git commits but still open in the database.
 // This is the shared core logic used by both 'bd orphans' and 'bd doctor' commands.
 // Returns empty slice if not a git repo, no issues from provider, or no orphans found (no error).
@@ -962,9 +965,10 @@ func FindOrphanedIssues(ctx context.Context, gitPath string, provider types.Issu
 		return nil, fmt.Errorf("getting parented issues: %w", err)
 	}
 
+	prefix := issuePrefix + "-"
 	openIssues := make(map[string]*OrphanIssue)
 	for _, issue := range issues {
-		if parented[issue.ID] {
+		if parented[issue.ID] || !strings.HasPrefix(issue.ID, prefix) {
 			continue
 		}
 		openIssues[issue.ID] = &OrphanIssue{
@@ -986,33 +990,17 @@ func FindOrphanedIssues(ctx context.Context, gitPath string, provider types.Issu
 		return nil, fmt.Errorf("reading git log: %w", err)
 	}
 
-	// Parse commits for issue references
-	// Match pattern like (bd-xxx) or (bd-xxx.1) including hierarchical IDs
-	pattern := fmt.Sprintf(`\(%s-[a-z0-9.]+\)`, regexp.QuoteMeta(issuePrefix))
-	re := regexp.MustCompile(pattern)
-
 	var orphanedIssues []OrphanIssue
 	lines := strings.Split(string(output), "\n")
 
 	for _, line := range lines {
-		if line == "" {
+		commitHash, commitMsg, ok := strings.Cut(line, " ")
+		if !ok {
 			continue
-		}
-
-		// Extract commit hash and message
-		parts := strings.SplitN(line, " ", 2)
-		if len(parts) < 1 {
-			continue
-		}
-
-		commitHash := parts[0]
-		commitMsg := ""
-		if len(parts) > 1 {
-			commitMsg = parts[1]
 		}
 
 		// Find issue IDs in this commit
-		matches := re.FindAllString(line, -1)
+		matches := commitIssueReference.FindAllString(commitMsg, -1)
 		for _, match := range matches {
 			issueID := strings.Trim(match, "()")
 			if orphan, exists := openIssues[issueID]; exists {

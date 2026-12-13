@@ -29,6 +29,9 @@ func TestReleaserContract(t *testing.T) {
 	t.Run("ReleasesItsOwnClaim", func(t *testing.T) {
 		conformance.RunReleaserReleasesItsOwnClaim(t, ctx, fixture)
 	})
+	t.Run("RemovesOneMetadataKey", func(t *testing.T) {
+		conformance.RunReleaserRemovesOneMetadataKey(t, ctx, fixture)
+	})
 	t.Run("RefusesAForeignClaimUntilForced", func(t *testing.T) {
 		conformance.RunReleaserRefusesAForeignClaimUntilForced(t, ctx, fixture)
 	})
@@ -69,12 +72,13 @@ func newEmbeddedReleaserFixture(t *testing.T, te *testEnv, prefix string) confor
 	}
 	kit := newEmbeddedRoleFixtureKit(te, prefix)
 	return conformance.ReleaserFixture{
-		IssuePrefix:   kit.IssuePrefix,
-		Releaser:      releaser,
-		CreateIssue:   kit.CreateIssue,
-		CreateWisp:    kit.CreateWisp,
-		QueryScalar:   kit.QueryScalar,
-		CountHistory:  kit.CountHistory,
-		CommitPending: embeddedCommitPending(te),
+		IssuePrefix:                  kit.IssuePrefix,
+		Releaser:                     releaser,
+		MetadataKeyToDeleteSupported: true,
+		CreateIssue:                  kit.CreateIssue,
+		CreateWisp:                   kit.CreateWisp,
+		QueryScalar:                  kit.QueryScalar,
+		CountHistory:                 kit.CountHistory,
+		CommitPending:                embeddedCommitPending(te),
 	}
 }

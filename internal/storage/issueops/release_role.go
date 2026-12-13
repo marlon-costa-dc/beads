@@ -89,10 +89,14 @@ func ReleaseIssueInTx(ctx context.Context, tx DBTX, req publicops.ReleaseRequest
 	// the call below refuses the identical requests whether or not it is there.
 	// Both copies WERE written, and both were deleted after a mutation removing
 	// them left the whole contract green.
+	var metadataKeysToDelete []string
+	if req.MetadataKeyToDelete != "" {
+		metadataKeysToDelete = []string{req.MetadataKeyToDelete}
+	}
 	if req.ExpectedAssignee != nil {
-		err = UnclaimIssueIfAssigneeInTx(ctx, tx, req.IssueID, req.Actor, *req.ExpectedAssignee)
+		err = unclaimIssueIfAssigneeInTx(ctx, tx, req.IssueID, req.Actor, *req.ExpectedAssignee, metadataKeysToDelete)
 	} else {
-		err = UnclaimIssueInTx(ctx, tx, req.IssueID, req.Actor, req.Force)
+		err = unclaimIssueInTx(ctx, tx, req.IssueID, req.Actor, req.Force, metadataKeysToDelete)
 	}
 	if err != nil {
 		return publicops.ReleaseResult{}, ReleaseWrite{}, err
