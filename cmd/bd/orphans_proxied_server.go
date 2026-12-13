@@ -15,8 +15,8 @@ func runOrphansProxiedServer(ctx context.Context, labels, labelsAny []string, fi
 	}
 	defer uw.Close(ctx)
 
-	provider := &uowIssueProvider{uw: uw, ctx: ctx, labels: labels, labelsAny: labelsAny}
-	orphans, err := findOrphanedIssuesWithProvider(".", provider)
+	provider := &uowIssueProvider{uw: uw, labels: labels, labelsAny: labelsAny}
+	orphans, err := findOrphanedIssuesWithProvider(ctx, ".", provider)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -26,41 +26,25 @@ func runOrphansProxiedServer(ctx context.Context, labels, labelsAny []string, fi
 
 type uowIssueProvider struct {
 	uw        uow.UnitOfWork
-	ctx       context.Context
 	labels    []string
 	labelsAny []string
 }
 
 func (p *uowIssueProvider) GetOpenIssues(ctx context.Context) ([]*types.Issue, error) {
-	openStatus := types.StatusOpen
-	openPage, err := p.uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{
-		Status:    &openStatus,
+	page, err := p.uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{
+		Statuses:  []types.Status{types.StatusOpen, types.StatusInProgress},
 		Labels:    p.labels,
 		LabelsAny: p.labelsAny,
 	})
 	if err != nil {
 		return nil, err
 	}
-	inProgressStatus := types.StatusInProgress
-	inProgressPage, err := p.uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{
-		Status:    &inProgressStatus,
-		Labels:    p.labels,
-		LabelsAny: p.labelsAny,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return append(openPage.Items, inProgressPage.Items...), nil
+	return page.Items, nil
 }
 
-// GetParentedOpenIssueIDs returns the open/in_progress issue IDs (the same
-// label-filtered candidate set GetOpenIssues considers) that carry a
-// parent-child dependency.
-func (p *uowIssueProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[string]bool, error) {
-	issues, err := p.GetOpenIssues(ctx)
-	if err != nil {
-		return nil, err
-	}
+// GetParentedOpenIssueIDs returns the supplied candidate IDs that carry a
+// parent-child dependency, without repeating the candidate search.
+func (p *uowIssueProvider) GetParentedOpenIssueIDs(ctx context.Context, issues []*types.Issue) (map[string]bool, error) {
 	if len(issues) == 0 {
 		return map[string]bool{}, nil
 	}
@@ -84,13 +68,16 @@ func (p *uowIssueProvider) GetParentedOpenIssueIDs(ctx context.Context) (map[str
 	return parented, nil
 }
 
-func (p *uowIssueProvider) GetIssuePrefix() string {
+func (p *uowIssueProvider) GetIssuePrefix(ctx context.Context) (string, error) {
 	if yamlPrefix := config.GetString("issue-prefix"); yamlPrefix != "" {
-		return yamlPrefix
+		return yamlPrefix, nil
 	}
-	prefix, err := p.uw.ConfigUseCase().GetConfig(p.ctx, "issue_prefix")
-	if err != nil || prefix == "" {
-		return "bd"
+	prefix, err := p.uw.ConfigUseCase().GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		return "", err
 	}
-	return prefix
+	if prefix == "" {
+		return "bd", nil
+	}
+	return prefix, nil
 }

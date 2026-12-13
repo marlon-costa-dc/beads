@@ -198,13 +198,12 @@ func runConventionsStale() []doctorCheck {
 
 // runConventionsOrphans checks for issues referenced in commits but still open.
 func runConventionsOrphans(path string) []doctorCheck {
-	orphans, err := findOrphanedIssues(path, nil, nil)
+	orphans, err := findOrphanedIssues(rootCtx, path, nil, nil)
 	if err != nil {
-		// Not an error - orphan detection may fail in non-git repos
 		return []doctorCheck{{
 			Name:     "conventions.orphans",
-			Status:   statusOK,
-			Message:  "orphan check skipped (no git history)",
+			Status:   statusWarning,
+			Message:  fmt.Sprintf("error checking orphaned issues: %v", err),
 			Category: "Conventions",
 		}}
 	}
