@@ -12,6 +12,7 @@ missing entrypoint rather than inventing a target or passing a hidden selector.
 |---|---|---|---|
 | Fork review 1.0 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align execution entrypoints, local CI tiers and container guidance with the fork. |
 | Fork review 1.1 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Enforce the runtime skip census in every full-local Dolt lane. |
+| Fork review 1.2 | 2026-12-01 | Marlon Costa <marlon.costa@datacosmos.com.br> | Expose the existing embedded Dolt test suite through the root Makefile. |
 
 ## Building and Testing: Bazel Is the Gate
 
@@ -54,7 +55,7 @@ the upstream anonymous cache does not admit GitHub-hosted runners.
 | Integration (`bazel-integration`) | `bazel test //... --config=integration` | The `integration`-tagged build. Runs with the read-only cache too. |
 | Dolt server (`bazel-doltserver`) | `bazel test //... --config=doltserver` | Starts its own `dolt sql-server` from the pinned binary; no docker. Also runs `//internal/httpclient:httpclient_served_provider_test`: the served write-role contracts through `bd serve`'s production Provider arm (`BEADS_HTTP_SERVED_SOURCE=provider`). |
 | cmd/bd Dolt server (`bazel-cmd-dolt`) | `bazel test //cmd/bd:bd_dolt_server_test --config=doltserver-cmd` | 32 shards of the integration-tagged cmd/bd suite (the slowest tests pinned to 16 of them). |
-| Embedded Dolt (`bazel-embedded`) | `bazel test //... --config=embedded` | Remote in upstream CI; also runs in this fork's full-local mode with an explicit cold-build budget. Runs the served http tiers with `BEADS_HTTP_TEST_REQUIRED=1`: `//backend/http:http_served_test`, `//internal/httpclient:httpclient_served_test` and the command corpus `//backend/http/corpus:corpus_served_test`, each sharded through `tools/bazel/go_test_pinned_shard.sh`. |
+| Embedded Dolt (`bazel-embedded`) | `make test-embedded`, i.e. `bazel test //... --config=embedded` | Remote in upstream CI; also runs in this fork's full-local mode with an explicit cold-build budget. `make test-embedded` runs the test suite; CI also enforces the runtime skip census and exact shard coverage. Runs the served http tiers with `BEADS_HTTP_TEST_REQUIRED=1`: `//backend/http:http_served_test`, `//internal/httpclient:httpclient_served_test` and the command corpus `//backend/http/corpus:corpus_served_test`, each sharded through `tools/bazel/go_test_pinned_shard.sh`. |
 | Proxied server (`bazel-proxied`) | `bazel test //... --config=doltserver-proxied` | 34 shards, each with a Dolt server; full-local runs one test action at a time while preserving each shard's internal concurrency. |
 | Dolt server + proxied (`bazel-dolt-race`) | `bazel test //... --config=dolt-race` | Both rows above in one invocation; CI runs this instead of them in mode `remote`. |
 | Server-Dolt storage (`bazel-server-storage`) | `bazel test //... --config=doltserver-integration` | 16 full-suite shards plus conformance and version-control targets; full-local runs one test action at a time. |

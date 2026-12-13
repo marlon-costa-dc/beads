@@ -7,10 +7,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
 	"github.com/steveyegge/beads/internal/storage/schema"
 )
 
@@ -169,6 +171,42 @@ func TestEmbeddedMigrateFinishesStrandedOwnStep(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("same_versions_hash_enrichment", func(t *testing.T) {
+		ctx := t.Context()
+		dataDir := seedMainSchemaAt(t, ctx, 73)
+		conn, closeConn := openPinnedConn(t, ctx, dataDir)
+		defer closeConn()
+		var hash string
+		if err := conn.QueryRowContext(ctx, "SELECT content_hash FROM schema_migrations WHERE version = 73").Scan(&hash); err != nil {
+			t.Fatalf("read recorded hash: %v", err)
+		}
+		if _, err := conn.ExecContext(ctx, "UPDATE schema_migrations SET content_hash = NULL WHERE version = 73"); err != nil {
+			t.Fatalf("prepare legacy hash: %v", err)
+		}
+		if err := schema.DrainCall(ctx, conn, "CALL DOLT_ADD('schema_migrations')"); err != nil {
+			t.Fatalf("stage legacy cursor: %v", err)
+		}
+		if err := schema.DrainCall(ctx, conn, "CALL DOLT_COMMIT('-m', 'test: legacy cursor without hash')"); err != nil {
+			t.Fatalf("commit legacy cursor: %v", err)
+		}
+		if _, err := conn.ExecContext(ctx, "UPDATE schema_migrations SET content_hash = ? WHERE version = 73", hash); err != nil {
+			t.Fatalf("enrich hash without adding a version: %v", err)
+		}
+		if v := headMainVersion(t, ctx, conn); v != 73 || currentMainVersion(t, ctx, conn) != 73 {
+			t.Fatalf("hash enrichment changed versions: HEAD=%d working=%d", v, currentMainVersion(t, ctx, conn))
+		}
+		if _, err := schema.MigrateUp(ctx, conn); err != nil {
+			t.Fatalf("migrate with the same cursor versions and an enriched hash: %v", err)
+		}
+		if v := headMainVersion(t, ctx, conn); v != schema.LatestVersion() {
+			t.Fatalf("HEAD after hash enrichment = %d, want latest %d", v, schema.LatestVersion())
+		}
+		var committed string
+		if err := conn.QueryRowContext(ctx, "SELECT content_hash FROM schema_migrations AS OF 'HEAD' WHERE version = 73").Scan(&committed); err != nil || committed != hash {
+			t.Fatalf("committed enriched hash = %q (err %v), want %q", committed, err, hash)
+		}
+	})
 }
 
 // TestEmbeddedMigrateStrandedStepSurvivesASecondKill strands migration 49 and
@@ -222,36 +260,208 @@ func TestEmbeddedMigrateStrandedStepSurvivesASecondKill(t *testing.T) {
 	}
 }
 
-// TestEmbeddedMigrateStrandedStepWithExtraDirtRefuses strands migration 49
-// and also leaves a user's uncommitted row in config, a table 49 does not
-// touch. The working set is then not provably the step's own debris, so the
-// pass must refuse exactly as it did before the fix and commit no migration.
+// TestEmbeddedMigrateStrandedStepWithExtraDirtRefuses leaves a user's
+// uncommitted config row beside a stranded step. 49 has later migrations
+// touching issues, so the pending-migration guard already refused it. 73 has
+// no later migration touching issues: 0074 used to commit its cursor without
+// its issues ALTER. Both must refuse before any migration, preserve HEAD and
+// the working changes, then resume after the user commits config separately.
+// Unproved cursor advances must remain fatal through a reconcile open,
+// without repairing their evidence or recommending a commit.
 func TestEmbeddedMigrateStrandedStepWithExtraDirtRefuses(t *testing.T) {
 	requireEmbedded(t)
-	ctx := t.Context()
-	const stranded = 49
-	dataDir := strandStepAt(t, ctx, stranded)
+	for _, tc := range []struct {
+		name     string
+		seed     int
+		stranded int
+		mutate   string
+		dirty    []string
+	}{
+		{name: "v49", seed: 48, stranded: 49, dirty: []string{"comments", "config", "issues"}},
+		{name: "v73", seed: 72, stranded: 73, dirty: []string{"config", "issues"}},
+		{name: "v73_null_hash", seed: 72, stranded: 73, mutate: "null hash", dirty: []string{"config", "issues"}},
+		{name: "v73_mismatched_hash", seed: 72, stranded: 73, mutate: "mismatched hash", dirty: []string{"config", "issues"}},
+		{name: "v73_missing_hash_column", seed: 72, stranded: 73, mutate: "missing hash column", dirty: []string{"config", "issues"}},
+		{name: "v72_and_v73", seed: 71, stranded: 73, dirty: []string{"config", "epoch_minted_addresses", "issues"}},
+		{name: "v73_version_jump", seed: 71, stranded: 73, mutate: "version jump", dirty: []string{"config", "epoch_minted_addresses", "issues"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			dataDir := strandStepsThrough(t, ctx, tc.seed, tc.stranded)
+			conn, closeConn := openPinnedConn(t, ctx, dataDir)
+			defer func() {
+				if closeConn != nil {
+					closeConn()
+				}
+			}()
+			var mutation string
+			switch tc.mutate {
+			case "null hash":
+				mutation = "UPDATE schema_migrations SET content_hash = NULL WHERE version = 73"
+			case "mismatched hash":
+				mutation = "UPDATE schema_migrations SET content_hash = REPEAT('0', 64) WHERE version = 73"
+			case "missing hash column":
+				mutation = "ALTER TABLE schema_migrations DROP COLUMN content_hash"
+			case "version jump":
+				mutation = "DELETE FROM schema_migrations WHERE version = 72"
+			}
+			if mutation != "" {
+				if _, err := conn.ExecContext(ctx, mutation); err != nil {
+					t.Fatalf("prepare %s: %v", tc.mutate, err)
+				}
+			}
+			const dirtKey = "user-dirt-beside-stranded-step"
+			if _, err := conn.ExecContext(ctx,
+				"INSERT INTO config (`key`, value) VALUES (?, ?)", dirtKey, "1"); err != nil {
+				t.Fatalf("insert user dirt into config: %v", err)
+			}
+			columns := func(query string) []string {
+				t.Helper()
+				rows, err := conn.QueryContext(ctx, query)
+				if err != nil {
+					t.Fatalf("read columns: %v", err)
+				}
+				defer rows.Close()
+				names, err := rows.Columns()
+				if err != nil {
+					t.Fatalf("read column names: %v", err)
+				}
+				if rows.Next() {
+					t.Fatal("LIMIT 0 returned an issue row")
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatalf("read columns: %v", err)
+				}
+				return names
+			}
+			const headQuery = "SELECT * FROM issues AS OF 'HEAD' LIMIT 0"
+			const workingQuery = "SELECT * FROM issues LIMIT 0"
+			headColumns := columns(headQuery)
+			workingColumns := columns(workingQuery)
+			if tc.stranded == 73 && (contains(headColumns, "arrival_seq") || !contains(workingColumns, "arrival_seq")) {
+				t.Fatalf("stranded 0073 columns: HEAD %v, working %v; want arrival_seq only in the working set", headColumns, workingColumns)
+			}
+			cursorQuery := "SELECT version, content_hash FROM schema_migrations ORDER BY version"
+			if tc.mutate == "missing hash column" {
+				cursorQuery = "SELECT version, NULL FROM schema_migrations ORDER BY version"
+			}
+			cursorRows := func() []string {
+				t.Helper()
+				rows, err := conn.QueryContext(ctx, cursorQuery)
+				if err != nil {
+					t.Fatalf("read working cursor: %v", err)
+				}
+				defer rows.Close()
+				var values []string
+				for rows.Next() {
+					var version int
+					var hash sql.NullString
+					if err := rows.Scan(&version, &hash); err != nil {
+						t.Fatalf("scan working cursor: %v", err)
+					}
+					values = append(values, fmt.Sprintf("%d:%t:%s", version, hash.Valid, hash.String))
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatalf("read working cursor: %v", err)
+				}
+				return values
+			}
+			workingCursor := cursorRows()
+			const cursorColumnsQuery = "SELECT * FROM schema_migrations LIMIT 0"
+			cursorColumns := columns(cursorColumnsQuery)
+			before := snapshotStrandedRefusal(t, ctx, conn)
 
-	conn, closeConn := openPinnedConn(t, ctx, dataDir)
-	defer closeConn()
-	const dirtKey = "user-dirt-beside-stranded-step"
-	if _, err := conn.ExecContext(ctx,
-		"INSERT INTO config (`key`, value) VALUES (?, ?)", dirtKey, "1"); err != nil {
-		t.Fatalf("insert user dirt into config: %v", err)
-	}
-	before := snapshotStrandedRefusal(t, ctx, conn)
+			_, err := schema.MigrateUp(ctx, conn)
+			t.Logf("after attempt: HEAD cursor=%d, working cursor=%d, HEAD arrival_seq=%t, working arrival_seq=%t, error=%v",
+				headMainVersion(t, ctx, conn), currentMainVersion(t, ctx, conn),
+				contains(columns(headQuery), "arrival_seq"), contains(columns(workingQuery), "arrival_seq"), err)
+			unproved := tc.mutate != "" || tc.seed != tc.stranded-1
+			if unproved {
+				assertUnsafeStrandedCursorRefusal(t, err)
+			} else {
+				var dirty *schema.DirtyTablesError
+				if !errors.As(err, &dirty) {
+					t.Fatalf("MigrateUp err = %v, want *DirtyTablesError", err)
+				}
+				if !slices.Equal(dirty.Tables, tc.dirty) {
+					t.Fatalf("DirtyTablesError tables = %v, want %v", dirty.Tables, tc.dirty)
+				}
+			}
+			assertPreserved := func() {
+				t.Helper()
+				before.assertUnchanged(t, ctx, conn)
+				if v := headMainVersion(t, ctx, conn); v != tc.seed {
+					t.Fatalf("HEAD cursor after refusal = %d, want %d", v, tc.seed)
+				}
+				if v := currentMainVersion(t, ctx, conn); v != tc.stranded {
+					t.Fatalf("working cursor after refusal = %d, want %d", v, tc.stranded)
+				}
+				if got := columns(headQuery); !slices.Equal(got, headColumns) {
+					t.Fatalf("HEAD issue columns after refusal = %v, want %v", got, headColumns)
+				}
+				if got := columns(workingQuery); !slices.Equal(got, workingColumns) {
+					t.Fatalf("working issue columns after refusal = %v, want %v", got, workingColumns)
+				}
+				if got := cursorRows(); !slices.Equal(got, workingCursor) {
+					t.Fatalf("working cursor rows after refusal = %v, want %v", got, workingCursor)
+				}
+				if got := columns(cursorColumnsQuery); !slices.Equal(got, cursorColumns) {
+					t.Fatalf("working cursor columns after refusal = %v, want %v", got, cursorColumns)
+				}
+				var value string
+				if err := conn.QueryRowContext(ctx, "SELECT value FROM config WHERE `key` = ?", dirtKey).Scan(&value); err != nil || value != "1" {
+					t.Fatalf("working config value = %q (err %v), want preserved user value 1", value, err)
+				}
+				if n := scalarInt(t, ctx, conn, "SELECT COUNT(*) FROM config AS OF 'HEAD' WHERE `key` = ?", dirtKey); n != 0 {
+					t.Fatalf("user config rows at HEAD after refusal = %d, want 0", n)
+				}
+			}
+			assertPreserved()
 
-	_, err := schema.MigrateUp(ctx, conn)
-	var dirty *schema.DirtyTablesError
-	if !errors.As(err, &dirty) {
-		t.Fatalf("MigrateUp err = %v, want *DirtyTablesError", err)
-	}
-	if !slices.Equal(dirty.Tables, []string{"issues"}) {
-		t.Fatalf("DirtyTablesError tables = %v, want [issues]", dirty.Tables)
-	}
-	before.assertUnchanged(t, ctx, conn)
-	if n := scalarInt(t, ctx, conn, "SELECT COUNT(*) FROM config WHERE `key` = ?", dirtKey); n != 1 {
-		t.Fatalf("working config rows = %d, want 1", n)
+			if unproved {
+				// Close the raw connector so the production open must reach the
+				// migration refusal, rather than fail on an engine/file lock.
+				closeConn()
+				closeConn = nil
+				store, openErr := embeddeddolt.OpenForWorkingSetReconcile(ctx, filepath.Dir(dataDir), "testdb", "main")
+				if store != nil {
+					store.Close()
+					t.Fatalf("reconcile open returned a store for an unproved cursor (err %v)", openErr)
+				}
+				assertUnsafeStrandedCursorRefusal(t, openErr)
+				if !strings.Contains(openErr.Error(), err.Error()) {
+					t.Fatalf("reconcile open err = %v, want the migration refusal %v", openErr, err)
+				}
+				conn, closeConn = openPinnedConn(t, ctx, dataDir)
+				assertPreserved()
+				return // Unproved cursor evidence requires its own operator resolution.
+			}
+
+			// The operator resolves only their config dirt. The migration's
+			// schema and cursor stay uncommitted until the next pass finishes it.
+			if err := schema.DrainCall(ctx, conn, "CALL DOLT_ADD('config')"); err != nil {
+				t.Fatalf("stage operator config: %v", err)
+			}
+			if err := schema.DrainCall(ctx, conn, "CALL DOLT_COMMIT('-m', 'test: preserve operator config')"); err != nil {
+				t.Fatalf("commit operator config: %v", err)
+			}
+			if v := headMainVersion(t, ctx, conn); v != tc.stranded-1 {
+				t.Fatalf("operator config commit advanced the cursor to %d, want %d", v, tc.stranded-1)
+			}
+			if _, err := schema.MigrateUp(ctx, conn); err != nil {
+				t.Fatalf("retry after committing config: %v", err)
+			}
+			if v := headMainVersion(t, ctx, conn); v != schema.LatestVersion() {
+				t.Fatalf("HEAD cursor after retry = %d, want latest %d", v, schema.LatestVersion())
+			}
+			if got := columns(headQuery); !contains(got, "arrival_seq") {
+				t.Fatalf("HEAD after retry lacks arrival_seq: %v", got)
+			}
+			var value string
+			if err := conn.QueryRowContext(ctx, "SELECT value FROM config AS OF 'HEAD' WHERE `key` = ?", dirtKey).Scan(&value); err != nil || value != "1" {
+				t.Fatalf("committed config value after retry = %q (err %v), want preserved user value 1", value, err)
+			}
+		})
 	}
 }
 
@@ -299,7 +509,7 @@ func TestEmbeddedMigrateStrandedStepCommitsUserDirtInItsOwnTable(t *testing.T) {
 // a well-formed hash no migration file has. Only runMigrations writes the
 // frozen file's hash, so such a row was marked by hand or by another build,
 // and the working set is not provably this binary's stranded step: the pass
-// must refuse exactly as it did before the fix and commit no migration.
+// must refuse fatally, without allowing a reconcile open to commit the cursor.
 func TestEmbeddedMigrateStrandedStepWithoutItsContentHashRefuses(t *testing.T) {
 	requireEmbedded(t)
 	const stranded = 49
@@ -327,13 +537,7 @@ func TestEmbeddedMigrateStrandedStepWithoutItsContentHashRefuses(t *testing.T) {
 			before := snapshotStrandedRefusal(t, ctx, conn)
 
 			_, err = schema.MigrateUp(ctx, conn)
-			var dirty *schema.DirtyTablesError
-			if !errors.As(err, &dirty) {
-				t.Fatalf("MigrateUp err = %v, want *DirtyTablesError", err)
-			}
-			if !slices.Equal(dirty.Tables, []string{"issues"}) {
-				t.Fatalf("DirtyTablesError tables = %v, want [issues]", dirty.Tables)
-			}
+			assertUnsafeStrandedCursorRefusal(t, err)
 			before.assertUnchanged(t, ctx, conn)
 		})
 	}
@@ -343,7 +547,7 @@ func TestEmbeddedMigrateStrandedStepWithoutItsContentHashRefuses(t *testing.T) {
 // applied and uncommitted. A per-step-committing pass strands at most one
 // step, so two uncommitted cursor rows are not the signature of one stranded
 // step (they are what an older whole-pass binary, or a hand-run migration,
-// leaves), and the pass must refuse as before.
+// leaves), and the pass must refuse without prescribing a commit.
 func TestEmbeddedMigrateTwoStrandedStepsRefuse(t *testing.T) {
 	requireEmbedded(t)
 	ctx := t.Context()
@@ -354,11 +558,31 @@ func TestEmbeddedMigrateTwoStrandedStepsRefuse(t *testing.T) {
 	before := snapshotStrandedRefusal(t, ctx, conn)
 
 	_, err := schema.MigrateUp(ctx, conn)
-	var dirty *schema.DirtyTablesError
-	if !errors.As(err, &dirty) {
-		t.Fatalf("MigrateUp err = %v, want *DirtyTablesError", err)
-	}
+	assertUnsafeStrandedCursorRefusal(t, err)
 	before.assertUnchanged(t, ctx, conn)
+}
+
+func assertUnsafeStrandedCursorRefusal(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("unproved cursor advance succeeded, want a fatal migration refusal")
+	}
+	var dirty *schema.DirtyTablesError
+	if errors.As(err, &dirty) {
+		t.Fatalf("unproved cursor error wraps *DirtyTablesError and would allow a reconcile commit: %v", err)
+	}
+	for _, want := range []string{
+		"uncommitted schema_migrations cursor cannot be safely recovered",
+		"preserve a full copy of the store and its configuration",
+		"do not commit the working set or edit cursor rows",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal = %v, want diagnostic/recovery guidance %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "bd dolt commit") || strings.Contains(err.Error(), "bd vc commit") {
+		t.Fatalf("unproved cursor refusal prescribes a commit command: %v", err)
+	}
 }
 
 // TestEmbeddedMigrateUserDirtWithoutStrandedStepRefuses leaves a user's

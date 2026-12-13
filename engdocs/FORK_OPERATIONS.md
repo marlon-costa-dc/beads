@@ -7,6 +7,7 @@
 | 1.2 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Document native post-merge owners, strict local census and capability-aware CI alerts. |
 | 1.3 | 2026-11-28 | Marlon Costa <marlon.costa@datacosmos.com.br> | Align Bazel cache writers with the fork's default branch and require a successful core test before saving repository downloads. |
 | 1.4 | 2026-11-29 | Marlon Costa <marlon.costa@datacosmos.com.br> | Expose the existing fork release publisher through the root Makefile. |
+| 1.5 | 2026-12-13 | Marlon Costa <marlon.costa@datacosmos.com.br> | Keep full uncached runs on demand and consolidate CI on the fork. |
 
 This runbook covers `marlon-costa-dc/beads`. The fork's development and
 validation rules are in [AGENTS.md](../AGENTS.md) and
@@ -51,6 +52,21 @@ does not duplicate these fork runs. `CI Gate / Required` explicitly reads
 missing results and unexpected skips are red; only the platform-off
 merge-group scope accepts their planned skips. Full-local Dolt lanes also
 enforce the runtime skip census and shard coverage.
+
+### Optional checks and maintenance
+
+Use **Actions → Nightly → Run workflow** on `dc-use` for a full Bazel run
+with fresh test results. The fork runs this suite on demand. The required
+PR and integration checks, the release path and the mirror sync retain
+their triggers.
+
+On `dc-use`, PR Risk already builds and runs the Nix package and checks
+the flake. Dispatch `nix-build.yml` for the standalone build. The
+upstream-only `Main` jobs have no work on this branch.
+
+Stale-issue cleanup and the upstream app's flake update are manual here.
+The fork has Issues disabled and the updater targets upstream's `main`.
+The worker-environment workflows retain their upstream-only job guards.
 
 ### Bazel download caches
 

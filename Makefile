@@ -43,7 +43,7 @@ export PATH := $(GIT_WINDOWS_ROOT)/usr/bin;$(PATH)
 endif
 endif
 
-.PHONY: all build doctor-build test test-icu-path test-full-cgo test-regression test-upgrade test-cross-version test-migration corpus-regen githooks-regen bench bench-quick clean clean-test-tmp install install-force help check-up-to-date fmt fmt-check check-testing-short
+.PHONY: all build doctor-build test test-embedded test-icu-path test-full-cgo test-regression test-upgrade test-cross-version test-migration corpus-regen githooks-regen bench bench-quick clean clean-test-tmp install install-force help check-up-to-date fmt fmt-check check-testing-short
 .PHONY: lint lint-changed vet
 .PHONY: check check-go test-go check-docs-go
 .PHONY: ci-pr-core ci-pr-lint ci-complexity ci-complexity-diff ci-complexity-check ci-package-mcp ci-package-npm nogo-ownership
@@ -201,6 +201,11 @@ doctor-build:
 # engdocs/TESTING.md "Building and testing".
 test:
 	$(BAZEL_TEST) //... --config=ci
+
+# The embedded Dolt test suite from bazel.yml.
+# CI separately enforces the skip census and exact shard coverage.
+test-embedded:
+	$(BAZEL_TEST) //... --config=embedded
 
 # Plain go test (skips known broken tests listed in .test-skip): an inner-loop
 # convenience without Bazel; CI does not run it.
@@ -579,6 +584,7 @@ help:
 	@echo "  make check-pr-gates - Verify PR workflow wiring and formatting script behavior"
 	@echo "  make doctor-build - Diagnose build env (GOFLAGS/CGO/CC) for the ICU build trap"
 	@echo "  make test         - bazel test //... --config=ci (bazel.yml's test lane; BAZEL_FLAGS adds flags)"
+	@echo "  make test-embedded - bazel test //... --config=embedded (embedded Dolt test suite)"
 	@echo "  make test-go      - Plain go test via scripts/test.sh (inner loop; not what CI enforces)"
 	@echo "  make check        - testing.Short policy + nogo lint gate + make test"
 	@echo "  make check-go     - gofmt + testing.Short policy + make test-go (no Bazel)"
