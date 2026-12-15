@@ -68,7 +68,6 @@ component_management:
     - component_id: integrations
       name: External Integrations
       paths:
-        - internal/jira/**
         - internal/linear/**
         - internal/gitlab/**
         - internal/tracker/**

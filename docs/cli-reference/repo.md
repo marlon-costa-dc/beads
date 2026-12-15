@@ -45,12 +45,6 @@ shared across all clones of this repository.
 bd repo add <path> [flags]
 ```
 
-**Flags:**
-
-```
-      --json   Output JSON
-```
-
 ## bd repo list
 
 List all repositories configured in .beads/config.yaml.
@@ -60,12 +54,6 @@ repositories configured for hydration.
 
 ```
 bd repo list [flags]
-```
-
-**Flags:**
-
-```
-      --json   Output JSON
 ```
 
 ## bd repo remove
@@ -82,21 +70,16 @@ that came from the removed repository.
 bd repo remove <path> [flags]
 ```
 
-**Flags:**
-
-```
-      --json   Output JSON
-```
-
 ## bd repo sync
 
 Synchronize issues from all configured additional repositories.
 
-Reads issues.jsonl from each additional repository and imports them into
-the primary database with their original prefixes and source_repo set.
-Uses mtime caching to skip repos whose JSONL hasn't changed.
+Imports issues.jsonl from local repository paths into the primary database,
+using mtime caching to skip unchanged files. For remote URLs, refreshes the
+Dolt cache as needed and imports issues from the cached stores.
+Imports preserve the original prefixes and set source_repo.
 
-Also triggers Dolt push/pull if a remote is configured.
+Use 'bd dolt push' to push the primary database's changes to its remote.
 
 ```
 bd repo sync [flags]
@@ -105,6 +88,5 @@ bd repo sync [flags]
 **Flags:**
 
 ```
-      --json      Output JSON
       --verbose   Show detailed sync progress
 ```

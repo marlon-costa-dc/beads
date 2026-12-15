@@ -199,7 +199,6 @@ func TestValidateKVKey(t *testing.T) {
 		{"sync prefix", "sync.remote", true, "reserved prefix"},
 		{"conflict prefix", "conflict.strategy", true, "reserved prefix"},
 		{"federation prefix", "federation.remote", true, "reserved prefix"},
-		{"jira prefix", "jira.url", true, "reserved prefix"},
 		{"linear prefix", "linear.key", true, "reserved prefix"},
 		{"export prefix", "export.path", true, "reserved prefix"},
 		{"import prefix", "import.path", true, "reserved prefix"},

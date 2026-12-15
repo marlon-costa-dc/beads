@@ -75,7 +75,7 @@ func ValidateSettingWrite(key, value string) (string, error) {
 	}
 	// A CONFIG.YAML-ONLY KEY NEVER BECOMES A ROW (#7559). These are the
 	// startup settings and the tracker secrets (github.token, linear.api_key,
-	// jira.api_token, ...), and this table is replicated by bd dolt push, pull
+	// ado.pat, ...), and this table is replicated by bd dolt push, pull
 	// and clone, so a secret stored here reaches every remote. `bd config set`
 	// routes these keys to config.yaml before it reaches this role, but it is
 	// not the only door: the settings HTTP surface (PUT /v0/beads/config/{key})

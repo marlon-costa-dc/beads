@@ -1084,23 +1084,6 @@ commands:
         note: 'prints how bd init''s destructive flags work; it opens the store (the context handshake) first'
         args: [init-safety]
         compare: text
-  - command: bd jira pull
-    class: pending-ruling
-    reason: 'tracker integration: it needs a configured Jira project and its network API, which no test lane has, so its behavior over bd connect is unexercised'
-  - command: bd jira push
-    class: pending-ruling
-    reason: 'tracker integration: it needs a configured Jira project and its network API, which no test lane has, so its behavior over bd connect is unexercised'
-  - command: bd jira status
-    cases:
-      - id: jira-status
-        class: refuses
-        ledger: [E-IssueFilter.noShape]
-        args: [jira, status, '--json']
-        exit: 1
-        words: a raw SearchIssues call matching neither expressible shape refuses
-  - command: bd jira sync
-    class: pending-ruling
-    reason: 'tracker integration: it needs a configured Jira project and its network API, which no test lane has, so its behavior over bd connect is unexercised'
   - command: bd kv clear
     cases:
       - id: kv-clear

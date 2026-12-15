@@ -44,27 +44,6 @@ func TestValidateLinearConfigForStoreUsesProxiedStore(t *testing.T) {
 	}
 }
 
-func TestValidateJiraConfigForStoreUsesProxiedStore(t *testing.T) {
-	old := rootCtx
-	rootCtx = context.Background()
-	t.Cleanup(func() { rootCtx = old })
-
-	st := &configOnlyTrackerStore{config: map[string]string{
-		"jira.url":       "https://example.atlassian.net",
-		"jira.project":   "GC",
-		"jira.api_token": "token",
-	}}
-	if err := validateJiraConfigForStore(st); err != nil {
-		t.Fatalf("proxied Jira validation failed: %v", err)
-	}
-}
-
-func TestValidateJiraConfigForStoreRejectsMissingStore(t *testing.T) {
-	if err := validateJiraConfigForStore(nil); err == nil {
-		t.Fatal("expected missing-store error")
-	}
-}
-
 type parentLinkStore struct {
 	configOnlyTrackerStore
 	issues []*types.Issue
