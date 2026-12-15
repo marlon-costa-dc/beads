@@ -9,7 +9,7 @@ import (
 
 func TestIsRecognizedConfigKey(t *testing.T) {
 	recognized := []string{
-		"export.auto", "dolt.auto-push", "jira.url", "custom.anything",
+		"export.auto", "dolt.auto-push", "linear.team_id", "custom.anything",
 		"doctor.suppress.git-hooks", "no-git-ops", "beads.role",
 		"status.custom", "types.custom", "types.infra", "ai.model",
 		"backup.enabled", "import.path", "dolt.local-only", "agent.profile",

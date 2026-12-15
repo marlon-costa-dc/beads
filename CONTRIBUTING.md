@@ -265,10 +265,10 @@ NOT on the designer's wired-up list, you **MUST** explicitly initialize
 `filter.MaxRows = 0` and `filter.MaxRowsSource = ""`. This makes the
 opt-out intentional in code review and survives future refactors that
 might otherwise let the env var leak into a sweep path that must not
-abort (export, gc, jira sync, migrate-issues, etc.).
+abort (export, gc, migrate-issues, etc.).
 
 The opt-out test gates (be-x42v.4) enforce this for the
-export / migrate / jira / cleanup / gc paths today. New write-side or
+export / migrate / cleanup / gc paths today. New write-side or
 round-trip paths should pattern-match on those tests.
 
 ## Feature Requests and Bug Reports

@@ -14,7 +14,6 @@ Configuration is stored per-project in the beads database and is version-control
 Common namespaces:
   - export.*          Auto-export settings (stored in config.yaml)
   - import.*          JSONL import settings (stored in config.yaml)
-  - jira.*            Jira integration settings
   - linear.*          Linear integration settings
   - github.*          GitHub integration settings
   - gitlab.*          GitLab integration settings
@@ -82,8 +81,6 @@ Examples:
   bd config set export.path "beads.jsonl"              # Custom export filename
   bd config set import.path "beads.jsonl"              # Custom import filename
   bd config set export.git-add true                    # Also stage the export file
-  bd config set jira.url "https://company.atlassian.net"
-  bd config set jira.project "PROJ"
   bd config set status.custom "awaiting_review,awaiting_testing"
   bd config set claim.pools "fable-crew,night-crew"    # Pool aliases claimable by any actor
   bd config set doctor.suppress.pending-migrations true
@@ -92,7 +89,7 @@ Examples:
   bd config set lint.sections.epic "Standards scorecard, Cost"   # Extra sections bd lint requires for epics
   bd config get export.auto
   bd config list
-  bd config unset jira.url
+  bd config unset export.auto
 
 ```
 bd config [command]
@@ -105,6 +102,7 @@ Reconcile actual system state to match declared configuration.
 Runs drift detection and then fixes any mismatches it finds:
 
   - hooks     Reinstall git hooks if missing or outdated
+  - issue_prefix  Seed a missing database prefix from config.yaml; never overwrite one
   - remote    Add/update Dolt origin remote to match federation.remote
   - server    Start Dolt server if dolt.shared-server is enabled
 
@@ -135,6 +133,7 @@ with my config?" — no mutations are performed.
 
 Checks:
   - hooks     Git hooks installed and up-to-date
+  - issue_prefix  Database prefix matches config.yaml
   - remote    Dolt remote matches federation.remote config
   - server    Server state matches dolt.shared-server config
 
@@ -190,7 +189,7 @@ calls, especially in CI.
 
 Examples:
   bd config set-many ado.state_map.open=New ado.state_map.closed=Closed
-  bd config set-many jira.url=https://example.atlassian.net jira.project=PROJ
+  bd config set-many github.org=example github.repo=example
 
 ```
 bd config set-many <key=value>... [flags]

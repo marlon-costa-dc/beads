@@ -5951,7 +5951,7 @@ paths:
 
         A key `config.yaml` owns is a `400` and NOTHING is written: the
         startup settings and the tracker secrets (`github.token`,
-        `linear.api_key`, `jira.api_token`, `gitlab.token`, `ado.pat`,
+        `linear.api_key`, `gitlab.token`, `ado.pat`,
         `notion.token`, ...) and every key under `export.`, `dolt.`,
         `routing.`, `sync.` and the rest of the yaml-only list. This plane's
         table is replicated by `bd dolt push`, `pull` and clone, so a secret

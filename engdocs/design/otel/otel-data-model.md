@@ -413,7 +413,7 @@ One span per bd AI request. The `bd.ai.operation` attribute distinguishes the tw
 
 ## 7a. Tracker Sync Events
 
-Emitted by the external-tracker sync engine (`internal/tracker/engine.go`, used by the `bd ado`, `bd github`, `bd gitlab`, `bd jira`, `bd linear` and `bd notion` integrations). **Span only.**
+Emitted by the external-tracker sync engine (`internal/tracker/engine.go`, used by the `bd ado`, `bd github`, `bd gitlab`, `bd linear` and `bd notion` integrations). **Span only.**
 
 | Span | Attributes |
 |---|---|

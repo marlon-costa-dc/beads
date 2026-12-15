@@ -39,8 +39,8 @@ func TestTestUnitIsSkipped(t *testing.T) {
 
 // .golangci.yml drops unparam's getConfig findings in the tracker adapters.
 func TestPathTextExclusion(t *testing.T) {
-	src := map[string]string{"tracker.go": "package jira\n\nfunc getConfig(k string, unused int) string {\n\tif k == \"\" {\n\t\treturn \"none\"\n\t}\n\treturn k\n}\n\n// Use is exported.\nfunc Use() string { return getConfig(\"a\", 1) + getConfig(\"b\", 2) }\n"}
-	analyzertest.Equal(t, analyzertest.RunInRepo(t, unparam.Analyzer, "internal/jira", src), nil)
+	src := map[string]string{"tracker.go": "package linear\n\nfunc getConfig(k string, unused int) string {\n\tif k == \"\" {\n\t\treturn \"none\"\n\t}\n\treturn k\n}\n\n// Use is exported.\nfunc Use() string { return getConfig(\"a\", 1) + getConfig(\"b\", 2) }\n"}
+	analyzertest.Equal(t, analyzertest.RunInRepo(t, unparam.Analyzer, "internal/linear", src), nil)
 	analyzertest.Equal(t, analyzertest.RunInRepo(t, unparam.Analyzer, "internal/other", src),
 		[]analyzertest.Diagnostic{{File: "tracker.go", Line: 3, Message: "getConfig - unused is unused"}})
 }
