@@ -38,7 +38,6 @@ var (
 		"github":      {"github.url", "GITHUB_API_URL", "https://api.github.com:443"},
 		"gitlab":      {"gitlab.url", "GITLAB_URL", "https://gitlab.com:443"},
 		"ado":         {"ado.url", "AZURE_DEVOPS_URL", "https://dev.azure.com:443"},
-		"jira":        {"jira.url", "JIRA_URL", ""},
 		"linear":      {"linear.api_endpoint", "LINEAR_API_ENDPOINT", "https://api.linear.app:443/graphql"},
 		"dolt-server": {"dolt_server_host", "BEADS_DOLT_SERVER_HOST", ""},
 	}

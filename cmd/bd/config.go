@@ -38,7 +38,6 @@ Configuration is stored per-project in the beads database and is version-control
 Common namespaces:
   - export.*          Auto-export settings (stored in config.yaml)
   - import.*          JSONL import settings (stored in config.yaml)
-  - jira.*            Jira integration settings
   - linear.*          Linear integration settings
   - github.*          GitHub integration settings
   - gitlab.*          GitLab integration settings
@@ -106,8 +105,6 @@ Examples:
   bd config set export.path "beads.jsonl"              # Custom export filename
   bd config set import.path "beads.jsonl"              # Custom import filename
   bd config set export.git-add true                    # Also stage the export file
-  bd config set jira.url "https://company.atlassian.net"
-  bd config set jira.project "PROJ"
   bd config set status.custom "awaiting_review,awaiting_testing"
   bd config set claim.pools "fable-crew,night-crew"    # Pool aliases claimable by any actor
   bd config set doctor.suppress.pending-migrations true
@@ -116,7 +113,7 @@ Examples:
   bd config set lint.sections.epic "Standards scorecard, Cost"   # Extra sections bd lint requires for epics
   bd config get export.auto
   bd config list
-  bd config unset jira.url`,
+  bd config unset export.auto`,
 }
 
 var forceGitTracked bool
@@ -479,8 +476,8 @@ func mayProvisionDatabase() bool {
 // The predicates, not a list of key names: `IsYamlOnlyKey` matches whole
 // prefixes (`ai.`, `sync.`, `federation.`, ...), so the affected set is
 // open-ended and grows whenever a tracker adds a credential. Measured at the
-// time of writing, YamlOnlyKeys alone contributes seven — ado.pat,
-// github.token, gitlab.token, jira.api_token, linear.api_key,
+// time of writing, YamlOnlyKeys alone contributes six — ado.pat,
+// github.token, gitlab.token, linear.api_key,
 // linear.oauth_client_secret, notion.token — plus whatever the prefixes cover.
 //
 // IT NEVER PROVISIONS ONE. `config unset <yaml-only key>` is deliberately
@@ -1177,7 +1174,7 @@ calls, especially in CI.
 
 Examples:
   bd config set-many ado.state_map.open=New ado.state_map.closed=Closed
-  bd config set-many jira.url=https://example.atlassian.net jira.project=PROJ`,
+  bd config set-many github.org=example github.repo=example`,
 	Args:          cobra.MinimumNArgs(1),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -1362,7 +1359,7 @@ Examples:
 // recognizedConfigPrefixes lists valid top-level config namespaces.
 // Keys under custom.* are always accepted (user-extensible).
 //
-// Tracker namespaces (jira., linear., github., ado., ...) are NOT listed here:
+// Tracker namespaces (linear., github., ado., ...) are NOT listed here:
 // they are derived from the tracker registry at runtime via
 // allRecognizedConfigPrefixes, so the recognizer cannot drift out of sync when
 // a new tracker is added (GH#4427).
@@ -1406,7 +1403,7 @@ func validateStorageClassConfig(key, value string) error {
 }
 
 // allRecognizedConfigPrefixes returns the static namespaces plus the prefix of
-// every registered tracker ("ado.", "jira.", ...). Deriving tracker prefixes
+// every registered tracker ("ado.", "linear.", ...). Deriving tracker prefixes
 // from the registry keeps config-key recognition in sync with the set of
 // trackers compiled into bd instead of a hand-maintained allowlist (GH#4427).
 func allRecognizedConfigPrefixes() []string {

@@ -47,7 +47,7 @@ Current coverage: ~40% of the codebase. Below is a prioritized plan based on ope
 
 ### Tier 1 — High value, moderate effort
 
-#### Tracker integrations (`internal/linear/`, `internal/jira/`, `internal/gitlab/`)
+#### Tracker integrations (`internal/linear/`, `internal/gitlab/`)
 
 External API calls are currently a black box. No visibility into latency, rate-limiting, or sync volume.
 

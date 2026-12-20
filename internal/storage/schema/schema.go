@@ -1094,8 +1094,10 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	// left that one step in the working set, and the guard below would refuse
 	// its debris on every later open. When the working set is provably nothing
 	// but that step (findStrandedStep names the conditions), finish it with
-	// the commit it missed and go on; any other dirty set reaches the guard
-	// unchanged. Counted in the total because it moves HEAD, for the reason
+	// the commit it missed and go on. An added cursor version that cannot
+	// be proved as one safe step refuses before a later step can commit its
+	// cursor without its schema. Unchanged versions keep the existing guard.
+	// Counted in the total because it moves HEAD, for the reason
 	// the cursor heal above is, so every return below reports it.
 	//
 	// It runs ahead of the aux-rekey exemption below on purpose. On a lineage
@@ -2372,13 +2374,17 @@ func (m migrationSource) migrate(ctx context.Context, db DBConn, upTo int) (int,
 // nothing else is pending: its cursor row already reads latest, so
 // migrationWorkNeeded (and alreadyConverged) report no work, and the step
 // stays uncommitted until a later commit carries it. A kill before the cursor
-// row leaves a body of unknown completeness, and a stranded step beside a
-// dirty table it does not touch cannot be told apart from user writes; neither
-// is finished, and both reach the guard as before. The guard refuses when a
-// pending migration touches a dirty table. When none does (a stranded 0073
-// beside an uncommitted config row), it lets the pass run, and the next
-// step's commit carries the stranded cursor row without the step's change, as
-// it did before this recovery existed.
+// row leaves a body of unknown completeness and reaches the existing guard.
+// Added versions on a modified cursor must identify exactly the next step
+// with the frozen content hash and only its own dirty tables; otherwise they
+// are refused before later migrations run. A proved stranded 0073 beside an
+// uncommitted config row returns DirtyTablesError. A missing or mismatched
+// hash, multiple steps or a version jump returns a plain fatal error that
+// reconcile opens cannot suppress: committing that working set is not a
+// proved recovery. 0074 must not commit 0073's cursor while leaving its issues
+// ALTER uncommitted. With no added cursor version, the existing guard still
+// refuses when a pending migration touches a dirty table. New cursor tables
+// retain the bootstrap path.
 //
 // An error returned while a numbered step is selected, from its snapshots,
 // pre-repair, body, updated_at restore, cursor row or step commit, that carries

@@ -592,7 +592,6 @@ var proxyPermittedPaths = []string{
 
 	// trackers: the verbs with no proxied refusal of any kind
 	"ado pull", "ado push", "github pull", "github push", "gitlab pull", "gitlab push",
-	"jira pull", "jira push", "jira status", "jira sync",
 	"linear pull", "linear push", "linear status", "linear sync", "linear teams",
 	"notion pull", "notion push",
 

@@ -881,12 +881,12 @@
    [
     "config",
     "get",
-    "jira.url"
+    "linear.team_id"
    ]
   ],
-  "pins": "config.go configGetCmd: value==\"\" -> Printf('%s (not set)\\n', key). jira.* is a db/yaml key path; for db-backed empty it is the plain '(not set)' form.",
+  "pins": "config.go configGetCmd: value==\"\" -> Printf('%s (not set)\\n', key). linear.* is a db/yaml key path; for db-backed empty it is the plain '(not set)' form.",
   "deterministic": true,
-  "notes": "jira.url is yaml-only? No: jira.* is not in yamlOnly per recognizedConfigPrefixes -> db path => '(not set)'. Verify against IsYamlOnlyKey; if yaml-only, message becomes '(not set in config.yaml)'."
+  "notes": "linear.team_id is yaml-only? No: linear.* is not in yamlOnly per recognizedConfigPrefixes -> db path => '(not set)'. Verify against IsYamlOnlyKey; if yaml-only, message becomes '(not set in config.yaml)'."
  },
  {
   "name": "config_get_missing_key_json",
@@ -902,13 +902,13 @@
    [
     "config",
     "get",
-    "jira.url",
+    "linear.team_id",
     "--json"
    ]
   ],
   "pins": "config.go: jsonOutput -> outputJSON(map{key,value}). Empty value serialized as \"\". schema_version injected.",
   "deterministic": true,
-  "notes": "Confirmed empirically: {\"key\":\"jira.url\",\"schema_version\":1,\"value\":\"\"}."
+  "notes": "Confirmed empirically: {\"key\":\"linear.team_id\",\"schema_version\":1,\"value\":\"\"}."
  },
  {
   "name": "config_get_no_args_argcount",
@@ -949,7 +949,7 @@
    [
     "config",
     "set",
-    "jira.url",
+    "linear.team_id",
     "https://x"
    ],
    [
@@ -958,7 +958,7 @@
     "--json"
    ]
   ],
-  "pins": "config.go configListCmd: jsonOutput -> outputJSON(map). Empty map vs map with jira.url. Human path prints 'No configuration set' or sorted 'key = value' lines.",
+  "pins": "config.go configListCmd: jsonOutput -> outputJSON(map). Empty map vs map with linear.team_id. Human path prints 'No configuration set' or sorted 'key = value' lines.",
   "deterministic": true,
   "notes": "init may seed some config (issue_prefix is db-stored). The json map will include issue_prefix; harness multiset/value-normalizes. Pins that list is a map keyed by config name."
  },
@@ -976,7 +976,7 @@
    [
     "config",
     "set",
-    "jira.url"
+    "linear.team_id"
    ]
   ],
   "pins": "config.go configSetCmd Args=ExactArgs(2) -> 'Error: accepts 2 arg(s), received 1'.",
@@ -997,18 +997,18 @@
    [
     "config",
     "set",
-    "jira.url",
+    "linear.team_id",
     "https://x.example"
    ],
    [
     "config",
     "get",
-    "jira.url"
+    "linear.team_id"
    ]
   ],
-  "pins": "config.go configSetCmd db path: Printf('Set %s = %s\\n'); configGetCmd: non-empty value -> Printf('%s\\n', value). jira.url recognized prefix so no warning.",
+  "pins": "config.go configSetCmd db path: Printf('Set %s = %s\\n'); configGetCmd: non-empty value -> Printf('%s\\n', value). linear.team_id recognized prefix so no warning.",
   "deterministic": true,
-  "notes": "Also covers printConfigSideEffects (jira.url has no side effects -> no extra output)."
+  "notes": "Also covers printConfigSideEffects (linear.team_id has no side effects -> no extra output)."
  },
  {
   "name": "config_set_get_roundtrip_json",
@@ -1024,14 +1024,14 @@
    [
     "config",
     "set",
-    "jira.project",
+    "github.org",
     "PROJ",
     "--json"
    ],
    [
     "config",
     "get",
-    "jira.project",
+    "github.org",
     "--json"
    ]
   ],
@@ -1119,13 +1119,13 @@
    [
     "config",
     "set",
-    "jra.url",
+    "linea.team_id",
     "x"
    ]
   ],
-  "pins": "config.go: !isRecognizedConfigKey -> Warning + suggestConfigKey (levenshtein) -> 'Did you mean \"jira.url\"?' then 'Run bd config --help'. Proceeds to write. Exit 0, 'Set jra.url = x' on stdout.",
+  "pins": "config.go: !isRecognizedConfigKey -> Warning + suggestConfigKey (levenshtein) -> 'Did you mean \"linear.team_id\"?' then 'Run bd config --help'. Proceeds to write. Exit 0, 'Set linea.team_id = x' on stdout.",
   "deterministic": true,
-  "notes": "Pins suggestion engine (jra->jira within edit distance 3). A no-suggestion variant (e.g. 'zzz.foo') yields the 'Use custom.* for user-defined keys' warning."
+  "notes": "Pins suggestion engine (linea->linear within edit distance 3). A no-suggestion variant (e.g. 'zzz.foo') yields the 'Use custom.* for user-defined keys' warning."
  },
  {
   "name": "config_set_unrecognized_no_suggestion",
@@ -1192,7 +1192,7 @@
    [
     "config",
     "set-many",
-    "jira.url"
+    "linear.team_id"
    ]
   ],
   "pins": "config.go: idx:=Index(arg,'='); idx<=0 -> HandleError('invalid argument %q (expected key=value format)'). Validation before any write.",
@@ -1213,7 +1213,7 @@
    [
     "config",
     "set-many",
-    "jira.url=https://x",
+    "linear.team_id=TEAM",
     "export.auto=true",
     "--json"
    ]
@@ -1236,18 +1236,18 @@
    [
     "config",
     "set",
-    "jira.project",
+    "github.org",
     "PROJ"
    ],
    [
     "config",
     "unset",
-    "jira.project"
+    "github.org"
    ],
    [
     "config",
     "get",
-    "jira.project"
+    "github.org"
    ]
   ],
   "pins": "config.go configUnsetCmd db path: store.DeleteConfig, Printf('Unset %s\\n'); get afterward yields '(not set)'.",

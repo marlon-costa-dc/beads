@@ -112,7 +112,6 @@ Maintenance:
 
 Integrations & Advanced:
   admin             Administrative commands for database maintenance
-  jira              Jira integration commands
   linear            Linear integration commands
   repo              Manage multiple repository configuration
 

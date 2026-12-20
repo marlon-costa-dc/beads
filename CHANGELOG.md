@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `bd serve` settings surface no longer stores config.yaml-only keys.**
   `PUT /v0/beads/config/{key}` (and the dashboard behind it) wrote any key,
   so a tracker secret such as `github.token`, `linear.api_key`,
-  `jira.api_token`, `gitlab.token`, `ado.pat` or `notion.token` became a row
+  `gitlab.token`, `ado.pat` or `notion.token` became a row
   in the database's config table, which `bd dolt push` replicates to every
   remote. The settings write role now refuses every config.yaml-only key with
   a `400` that names the key and never echoes the value, and the HTTP client
@@ -1676,11 +1676,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   migration touches), commits that step the way the interrupted pass would
   have, and carries on. An uncommitted write that landed in one of the
   step's tables after the kill cannot be told apart from the step's own
-  change, so it is committed with the step. Any other dirty working set is
-  handled as before: it is refused when a pending migration touches one of
-  its dirty tables, and otherwise the pass still runs and splits the step
-  (a stranded 0073 beside an uncommitted `config` row still has its cursor
-  row committed by 0074 without its schema change). A stranded step that is
+  change, so it is committed with the step. Added versions on a modified
+  cursor that cannot be proved as exactly the next step with its frozen hash
+  and only its own dirty tables are refused before later migrations run.
+  A proved stranded 0073 beside an uncommitted `config` row returns the
+  existing dirty-table error. An absent or mismatched hash, multiple added
+  versions, or a version jump returns a fatal error that reconcile opens
+  cannot suppress or turn into a recommendation to commit unverified state.
+  None lets 0074 commit the cursor without its schema change. The working
+  changes stay intact for the operator to resolve and retry. Enriching
+  hashes without adding versions and creating a new cursor
+  for bootstrap keep their existing paths. A stranded step that is
   the latest migration, on a store with nothing else to migrate, starts no
   pass and is still left for a later commit to carry.
 
@@ -2727,7 +2733,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rest in one warning instead of linking that project's unrelated issues
   with the same IIDs (#7795, reported by @NahumLitvin).
 - Incremental tracker syncs (`bd github sync`, `bd gitlab sync`, `bd linear
-  sync`, `bd jira sync` and the other trackers) now fetch remote issues
+  sync` and the other trackers) now fetch remote issues
   updated up to five minutes before the stored `last_sync`, so an issue
   written on the tracker just before a sync finished is imported on the next
   sync instead of being missed until someone edits it again (#6806). A
@@ -6537,8 +6543,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#6337](https://github.com/gastownhall/beads/issues/6337)). The sequential
   tracker push previewed "Would update" for every already-linked issue, even
   though a real `--create-only` run skips them, so the preview over-reported
-  updates and under-reported skips. This affected `bd jira sync` and
-  `bd linear sync` with `--push --create-only --dry-run`. The dry-run now
+  updates and under-reported skips with `--push --create-only --dry-run`.
+  The dry-run now
   applies the same `--create-only` gate as the real run. Linear's dry-run also
   no longer counts an issue its batch filter skipped (create-only, a `ShouldPush`
   hook, parent, type, or conflict) as skipped twice. Notion's batch dry-run was already correct.
@@ -6650,6 +6656,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own; an older bd cannot use that proxy and fails with a timeout waiting
   for it, so upgrade every bd that shares the workspace, or run `bd dolt stop`
   before going back to an older one.
+
+### Removed
+
+- **Jira synchronization now belongs to external clients.** Use the Jira REST
+  API or an MCP server. Existing issue links remain available as external references.
 
 ## [1.3.4] - 2026-11-04
 

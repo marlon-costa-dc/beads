@@ -211,7 +211,7 @@ in; 13 is the HTTP surface, which lands with the command rather than after it.
    `*storage.ErrUnsupported` naming the op.
 
 9. **Every other implementer of `storage.Storage`.** The compiler finds them;
-   today that is the `configStore` stub in `internal/jira/tracker_test.go`.
+   today that is the `mockStore` stub in `internal/ado/tracker_test.go`.
 
 10. **The decorator enumerations.** Both `role_accessor_decorator_test.go`
     files (`internal/storage`, `internal/telemetry`) declare the role on a fake
@@ -404,7 +404,7 @@ in; 13 is the HTTP surface, which lands with the command rather than after it.
 | new production files | 6 (leaf, builder, store body, uow body, hook wrapper, telemetry wrapper) + 2 store accessors |
 | edited production files | 3 (`storage.go`, `cmd/bd/count.go`, `cmd/bd/count_proxied_server.go`) |
 | new test files | 4 (contract + three wirings) + 1 builder unit test |
-| edited test files | 5 (two decorator enumerations, the root layering pins, the command's own, the `internal/jira` stub from step 9) |
+| edited test files | 5 (two decorator enumerations, the root layering pins, the command's own, the `internal/ado` stub from step 9) |
 | config | 1 (`.golangci.yml`: one deny entry added, one exception entry removed) |
 
 Counter's commit also touched three files the next role will not: renaming the

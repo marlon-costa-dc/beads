@@ -15,7 +15,6 @@ func TestIssuesFlagRegistered(t *testing.T) {
 		syncCmd *cobra.Command
 	}{
 		{"ado", adoSyncCmd},
-		{"jira", jiraSyncCmd},
 		{"linear", linearSyncCmd},
 		{"github", githubSyncCmd},
 		{"gitlab", gitlabSyncCmd},

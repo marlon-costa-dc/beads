@@ -10,7 +10,6 @@ import (
 	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/github"
 	"github.com/steveyegge/beads/internal/gitlab"
-	"github.com/steveyegge/beads/internal/jira"
 	"github.com/steveyegge/beads/internal/linear"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/notion"
@@ -46,32 +45,6 @@ Equivalent to: bd ado sync --pull-only --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE:          runADOPull,
-}
-
-// --- Jira push/pull ---
-
-var jiraPushCmd = &cobra.Command{
-	Use:   "push [bead-ids...]",
-	Short: "Push specific beads to Jira",
-	Long: `Push one or more beads issues to Jira.
-
-Accepts bead IDs as positional arguments.
-Equivalent to: bd jira sync --push --issues <ids>`,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE:          runJiraPush,
-}
-
-var jiraPullCmd = &cobra.Command{
-	Use:   "pull [refs...]",
-	Short: "Pull specific items from Jira",
-	Long: `Pull one or more items from Jira.
-
-Accepts bead IDs or external references as positional arguments.
-Equivalent to: bd jira sync --pull --issues <refs>`,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE:          runJiraPull,
 }
 
 // --- Linear push/pull ---
@@ -184,12 +157,6 @@ func init() {
 	adoPullCmd.Flags().Bool("dry-run", false, "Preview pull without making changes")
 	adoCmd.AddCommand(adoPushCmd)
 	adoCmd.AddCommand(adoPullCmd)
-
-	// Jira push/pull
-	jiraPushCmd.Flags().Bool("dry-run", false, "Preview push without making changes")
-	jiraPullCmd.Flags().Bool("dry-run", false, "Preview pull without making changes")
-	jiraCmd.AddCommand(jiraPushCmd)
-	jiraCmd.AddCommand(jiraPullCmd)
 
 	// Linear push/pull
 	linearPushCmd.Flags().Bool("dry-run", false, "Preview push without making changes")
@@ -332,103 +299,6 @@ func runADOPull(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	outputSyncResult(result, dryRun)
-	return nil
-}
-
-// --- Jira implementations ---
-
-func runJiraPush(cmd *cobra.Command, args []string) error {
-	evt := metrics.NewCommandEvent("jira-push")
-	defer func() {
-		if c := metrics.Global(); c != nil {
-			c.CloseEventAndAdd(evt)
-		}
-	}()
-
-	if len(args) == 0 {
-		return HandleError("at least one bead ID is required")
-	}
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	if !dryRun {
-		CheckReadonly("jira push")
-	}
-
-	trackerStore, err := trackerStoreForCommand(rootCtx)
-	if err != nil {
-		return HandleError("database not available: %v", err)
-	}
-	if err := validateJiraConfigForStore(trackerStore); err != nil {
-		return HandleError("%v", err)
-	}
-
-	ctx := rootCtx
-	jt := &jira.Tracker{}
-	if err := jt.Init(ctx, trackerStore); err != nil {
-		return HandleError("initializing Jira tracker: %v", err)
-	}
-
-	engine := tracker.NewEngine(jt, trackerStore, currentActor())
-	engine.OnMessage = func(msg string) { fmt.Println("  " + msg) }
-	engine.OnWarning = func(msg string) { fmt.Fprintf(os.Stderr, "Warning: %s\n", msg) }
-	engine.PushHooks = buildJiraPushHooksForStore(ctx, trackerStore)
-
-	result, err := engine.Sync(ctx, tracker.SyncOptions{
-		Push:     true,
-		Pull:     false,
-		DryRun:   dryRun,
-		IssueIDs: args,
-	})
-	if err != nil {
-		return HandleError("sync failed: %v", err)
-	}
-	outputSyncResult(result, dryRun)
-	return nil
-}
-
-func runJiraPull(cmd *cobra.Command, args []string) error {
-	evt := metrics.NewCommandEvent("jira-pull")
-	defer func() {
-		if c := metrics.Global(); c != nil {
-			c.CloseEventAndAdd(evt)
-		}
-	}()
-
-	if len(args) == 0 {
-		return HandleError("at least one bead ID or external reference is required")
-	}
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	if !dryRun {
-		CheckReadonly("jira pull")
-	}
-
-	trackerStore, err := trackerStoreForCommand(rootCtx)
-	if err != nil {
-		return HandleError("database not available: %v", err)
-	}
-	if err := validateJiraConfigForStore(trackerStore); err != nil {
-		return HandleError("%v", err)
-	}
-
-	ctx := rootCtx
-	jt := &jira.Tracker{}
-	if err := jt.Init(ctx, trackerStore); err != nil {
-		return HandleError("initializing Jira tracker: %v", err)
-	}
-
-	engine := tracker.NewEngine(jt, trackerStore, currentActor())
-	engine.OnMessage = func(msg string) { fmt.Println("  " + msg) }
-	engine.OnWarning = func(msg string) { fmt.Fprintf(os.Stderr, "Warning: %s\n", msg) }
-
-	result, err := engine.Sync(ctx, tracker.SyncOptions{
-		Pull:     true,
-		Push:     false,
-		DryRun:   dryRun,
-		IssueIDs: args,
-	})
-	if err != nil {
-		return HandleError("sync failed: %v", err)
 	}
 	outputSyncResult(result, dryRun)
 	return nil

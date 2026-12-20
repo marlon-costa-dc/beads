@@ -18,7 +18,6 @@ func TestPushPullSubcommandsRegistered(t *testing.T) {
 		cmd  *cobra.Command
 	}{
 		{"ado", adoCmd},
-		{"jira", jiraCmd},
 		{"linear", linearCmd},
 		{"github", githubCmd},
 		{"gitlab", gitlabCmd},

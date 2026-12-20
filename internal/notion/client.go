@@ -423,9 +423,8 @@ func (c *Client) doRequest(ctx context.Context, method, path string, requestBody
 // 1s/2s/4s/8s and re-collide, and QueryDataSource multiplies the exposure because
 // each of up to MaxQueryPages requests runs its own ladder. Jittering a
 // server-mandated delay instead of our own is what the sibling trackers
-// deliberately avoid (internal/jira/client.go:419-424,
-// internal/gitlab/client.go:171-176), since it would push the retry past the
-// window the server named.
+// deliberately avoid (internal/gitlab/client.go:171-176), since it would push
+// the retry past the window the server named.
 //
 // The result is bounded by maxRetryDelay; given the refusal in doRequest, that
 // clamp only ever shortens the fallback.

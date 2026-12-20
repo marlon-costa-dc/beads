@@ -7,7 +7,7 @@ description: Generated reference for every bd command
 
 Generated from `bd help --docs-root`.
 
-This reference covers all 118 live top-level `bd` commands. Regenerate it with:
+This reference covers all 119 live top-level `bd` commands. Regenerate it with:
 
 ```bash
 ./scripts/generate-cli-docs.sh
@@ -20,7 +20,7 @@ These flags apply to all commands:
 ```
       --actor string              Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)
       --cpu-profile               Generate CPU profile for performance analysis
-      --database string           Run against a different server database for this invocation, without changing the project's configured database (proxied-server mode only)
+      --database string           Run against a different server database for this invocation, without changing the project's configured database (proxied-server mode only). Refused when it holds another beads project; a database with no beads project identity is allowed; set BEADS_SKIP_IDENTITY_CHECK=1 to override. Team-server workspaces always check identity
       --db string                 Database path (default: auto-discover .beads/*.db). In proxied-server mode, a value that isn't an existing path is treated as a database name override (see --database)
   -C, --directory string          Change to this directory before running the command (like git -C)
       --dolt-auto-commit string   Dolt auto-commit policy (off|on|batch). 'on': commit after each write. 'batch': defer commits to bd dolt commit; uncommitted changes persist in the working set until then (a live batch-mode bd process also flushes on SIGTERM/SIGHUP, except in proxied-server mode, where bd dolt commit is the only flush point). In proxied-server mode the deferral covers the writes the CLI makes on that route, including config and version metadata; explicit commit points (bd batch, bd mol bond/pour/squash, bd mol wisp create, and the wisp half of bd mol burn) still commit, and a bd serve process on the same database is unaffected. Default: on. Override via config key dolt.auto-commit
@@ -54,6 +54,7 @@ These flags apply to all commands:
 - [`bd completion`](/cli-reference/completion)
 - [`bd config`](/cli-reference/config)
 - [`bd conflicts`](/cli-reference/conflicts)
+- [`bd connect`](/cli-reference/connect)
 - [`bd context`](/cli-reference/context)
 - [`bd cook`](/cli-reference/cook)
 - [`bd count`](/cli-reference/count)
@@ -89,7 +90,6 @@ These flags apply to all commands:
 - [`bd info`](/cli-reference/info)
 - [`bd init`](/cli-reference/init)
 - [`bd init-safety`](/cli-reference/init-safety)
-- [`bd jira`](/cli-reference/jira)
 - [`bd kv`](/cli-reference/kv)
 - [`bd label`](/cli-reference/label)
 - [`bd linear`](/cli-reference/linear)
@@ -153,5 +153,6 @@ These flags apply to all commands:
 - [`bd upgrade`](/cli-reference/upgrade)
 - [`bd vc`](/cli-reference/vc)
 - [`bd version`](/cli-reference/version)
+- [`bd versions`](/cli-reference/versions)
 - [`bd where`](/cli-reference/where)
 - [`bd worktree`](/cli-reference/worktree)

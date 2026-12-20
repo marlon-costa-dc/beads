@@ -22,6 +22,20 @@ qualification and Gas City pairing follow `FORK.md`.
 
 <!-- Datacosmos fork guidance revision: 1.1; 2026-12-01; Marlon Costa <marlon.costa@datacosmos.com.br>. Authenticated connections to existing proxies. -->
 
+Fork orphan detection (`bd orphans` and `bd doctor --conventions`) shares one
+30-second deadline across Git and database reads, including the issue prefix,
+and honors earlier command cancellation. A failed prefix read is reported;
+an unconfigured prefix still defaults to `bd`. A directory outside Git yields
+no orphan findings. The conventions report marks a failed check as a warning.
+
+<!-- Datacosmos fork guidance revision: 1.2; 2026-12-02; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
+Parenthesized references must match an open or in-progress candidate ID
+exactly, including any internal hyphens. The configured project prefix and
+parent filter still apply.
+
+<!-- Datacosmos fork guidance revision: 1.3; 2026-12-13; Marlon Costa <marlon.costa@datacosmos.com.br>. -->
+
 Beads provides a persistent, structured memory for coding agents. It replaces messy markdown plans with a dependency-aware graph, allowing agents to handle long-horizon tasks without losing context.
 
 ```mermaid

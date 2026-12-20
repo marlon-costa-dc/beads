@@ -2797,3 +2797,162 @@ func RunBatchApplyAppliesTheDefaultPriority(t *testing.T, ctx context.Context, f
 	}
 	assertBatchApplyRowCount(t, ctx, fixture, "issues", conflict, 0)
 }
+
+// RunBatchApplyContract registers every BatchApplier contract case for one
+// fixture. atBoundItems overrides the at-bound item count of BoundsTheItemCount
+// (0 keeps the public maximum); a backend may lower it under -race for its own
+// measured cost.
+func RunBatchApplyContract(t *testing.T, ctx context.Context, fixture BatchApplyFixture, atBoundItems int) {
+	t.Helper()
+	t.Run("AppliesEveryItemInDeclarationOrder", func(t *testing.T) {
+		RunBatchApplyAppliesEveryItemInDeclarationOrder(t, ctx, fixture)
+	})
+	t.Run("BindsEachNamedKeyToItsMintedID", func(t *testing.T) {
+		RunBatchApplyBindsEachNamedKeyToItsMintedID(t, ctx, fixture)
+	})
+	t.Run("ResolvesABackwardKeyRef", func(t *testing.T) {
+		RunBatchApplyResolvesABackwardKeyRef(t, ctx, fixture)
+	})
+	t.Run("RefusesAKeyDeclaredLater", func(t *testing.T) {
+		RunBatchApplyRefusesAKeyDeclaredLater(t, ctx, fixture)
+	})
+	t.Run("RefusesAKeyNoItemDeclares", func(t *testing.T) {
+		RunBatchApplyRefusesAKeyNoItemDeclares(t, ctx, fixture)
+	})
+	t.Run("RefusesARefNamingNeitherOrBoth", func(t *testing.T) {
+		RunBatchApplyRefusesARefNamingNeitherOrBoth(t, ctx, fixture)
+	})
+	t.Run("RollsBackEverythingWhenTheLastItemRefuses", func(t *testing.T) {
+		RunBatchApplyRollsBackEverythingWhenTheLastItemRefuses(t, ctx, fixture)
+	})
+	t.Run("NeverReordersItsItems", func(t *testing.T) {
+		RunBatchApplyNeverReordersItsItems(t, ctx, fixture)
+	})
+	t.Run("EndGateRefusesAHierarchyTheRequestBuilt", func(t *testing.T) {
+		RunBatchApplyEndGateRefusesAHierarchyTheRequestBuilt(t, ctx, fixture)
+	})
+	t.Run("EndGateCycleSurvivesSkipPerEdgeCycleCheck", func(t *testing.T) {
+		RunBatchApplyEndGateCycleSurvivesSkipPerEdgeCycleCheck(t, ctx, fixture)
+	})
+	t.Run("ExpectedVersionThatMatchesLetsTheItemThrough", func(t *testing.T) {
+		RunBatchApplyExpectedVersionThatMatchesLetsTheItemThrough(t, ctx, fixture)
+	})
+	t.Run("StaleExpectedVersionRefusesTheWholeRequest", func(t *testing.T) {
+		RunBatchApplyStaleExpectedVersionRefusesTheWholeRequest(t, ctx, fixture)
+	})
+	t.Run("RefusesExpectedVersionOnARowAnEarlierItemTouched", func(t *testing.T) {
+		RunBatchApplyRefusesExpectedVersionOnARowAnEarlierItemTouched(t, ctx, fixture)
+	})
+	t.Run("RefusesExpectedVersionOnARowAnEarlierItemCreated", func(t *testing.T) {
+		RunBatchApplyRefusesExpectedVersionOnARowAnEarlierItemCreated(t, ctx, fixture)
+	})
+	t.Run("EvaluatesExpectedStatusAsModified", func(t *testing.T) {
+		RunBatchApplyEvaluatesExpectedStatusAsModified(t, ctx, fixture)
+	})
+	t.Run("EvaluatesExpectedAssigneeAsModified", func(t *testing.T) {
+		RunBatchApplyEvaluatesExpectedAssigneeAsModified(t, ctx, fixture)
+	})
+	t.Run("ClosePolicyEvaluatesAtTheCloseItem", func(t *testing.T) {
+		RunBatchApplyClosePolicyEvaluatesAtTheCloseItem(t, ctx, fixture)
+	})
+	t.Run("AllowsAClosedParentToGainAnOpenChild", func(t *testing.T) {
+		RunBatchApplyAllowsAClosedParentToGainAnOpenChild(t, ctx, fixture)
+	})
+	t.Run("UpdateAfterCloseInOneRequest", func(t *testing.T) {
+		RunBatchApplyUpdateAfterCloseInOneRequest(t, ctx, fixture)
+	})
+	t.Run("ReportsChangedPerItem", func(t *testing.T) {
+		RunBatchApplyReportsChangedPerItem(t, ctx, fixture)
+	})
+	t.Run("ANoOpBatchRecordsNoHistory", func(t *testing.T) {
+		RunBatchApplyANoOpBatchRecordsNoHistory(t, ctx, fixture)
+	})
+	t.Run("RecordsOneEntryForAWriteThatLandedNothing", func(t *testing.T) {
+		RunBatchApplyRecordsOneEntryForAWriteThatLandedNothing(t, ctx, fixture)
+	})
+	t.Run("RecordsExactlyOneHistoryEntry", func(t *testing.T) {
+		RunBatchApplyRecordsExactlyOneHistoryEntry(t, ctx, fixture)
+	})
+	t.Run("HistoryNamesTheActorAndReadsTheProvenance", func(t *testing.T) {
+		RunBatchApplyHistoryNamesTheActorAndReadsTheProvenance(t, ctx, fixture)
+	})
+	t.Run("ARefusedRequestRecordsNoHistory", func(t *testing.T) {
+		RunBatchApplyARefusedRequestRecordsNoHistory(t, ctx, fixture)
+	})
+	t.Run("AnEphemeralBatchKeepsItsWispsAndRecordsNoDurableHistory", func(t *testing.T) {
+		RunBatchApplyAnEphemeralBatchKeepsItsWispsAndRecordsNoDurableHistory(t, ctx, fixture)
+	})
+	t.Run("RefusesACrossPlaneEdgeBetweenRowsItCreated", func(t *testing.T) {
+		RunBatchApplyRefusesACrossPlaneEdgeBetweenRowsItCreated(t, ctx, fixture)
+	})
+	t.Run("AcceptsAnExternalEdgeTarget", func(t *testing.T) {
+		RunBatchApplyAcceptsAnExternalEdgeTarget(t, ctx, fixture)
+	})
+	t.Run("NormalizesTheWaitsForGate", func(t *testing.T) {
+		RunBatchApplyNormalizesTheWaitsForGate(t, ctx, fixture)
+	})
+	t.Run("StampsSpawnerIDOnlyWhenNamed", func(t *testing.T) {
+		RunBatchApplyStampsSpawnerIDOnlyWhenNamed(t, ctx, fixture)
+	})
+	t.Run("CarriesThreadIDOntoTheStoredEdge", func(t *testing.T) {
+		RunBatchApplyCarriesThreadIDOntoTheStoredEdge(t, ctx, fixture)
+	})
+	t.Run("CarriesThreadIDOntoAnExistingEdge", func(t *testing.T) {
+		RunBatchApplyCarriesThreadIDOntoAnExistingEdge(t, ctx, fixture)
+	})
+	t.Run("RefusesAThreadIDLongerThanItsColumn", func(t *testing.T) {
+		RunBatchApplyRefusesAThreadIDLongerThanItsColumn(t, ctx, fixture)
+	})
+	t.Run("SplicesAForwardMetadataRef", func(t *testing.T) {
+		RunBatchApplySplicesAForwardMetadataRef(t, ctx, fixture)
+	})
+	t.Run("SplicesASelfMetadataRef", func(t *testing.T) {
+		RunBatchApplySplicesASelfMetadataRef(t, ctx, fixture)
+	})
+	t.Run("RefusesAMetadataRefNoItemDeclares", func(t *testing.T) {
+		RunBatchApplyRefusesAMetadataRefNoItemDeclares(t, ctx, fixture)
+	})
+	t.Run("TheSpliceRecordsAnUpdateEvent", func(t *testing.T) {
+		RunBatchApplyTheSpliceRecordsAnUpdateEvent(t, ctx, fixture)
+	})
+	t.Run("KeepsAStoredNullApartFromAnEmptyString", func(t *testing.T) {
+		RunBatchApplyKeepsAStoredNullApartFromAnEmptyString(t, ctx, fixture)
+	})
+	t.Run("LandsAnIdempotencyRecordWithItsWork", func(t *testing.T) {
+		RunBatchApplyLandsAnIdempotencyRecordWithItsWork(t, ctx, fixture)
+	})
+	t.Run("BoundsTheItemCount", func(t *testing.T) {
+		if atBoundItems > 0 {
+			RunBatchApplyBoundsTheItemCountAtScale(t, ctx, fixture, atBoundItems)
+			return
+		}
+		RunBatchApplyBoundsTheItemCount(t, ctx, fixture)
+	})
+	t.Run("ReplayMintsANewSetOfRows", func(t *testing.T) {
+		RunBatchApplyReplayMintsANewSetOfRows(t, ctx, fixture)
+	})
+	t.Run("DoesNotMutateTheCallerRequest", func(t *testing.T) {
+		RunBatchApplyDoesNotMutateTheCallerRequest(t, ctx, fixture)
+	})
+	t.Run("RefusesAnUnusableRequest", func(t *testing.T) {
+		RunBatchApplyRefusesAnUnusableRequest(t, ctx, fixture)
+	})
+	t.Run("UpdateItemsRefuseATemplate", func(t *testing.T) {
+		RunBatchApplyUpdateItemsRefuseATemplate(t, ctx, fixture)
+	})
+	t.Run("SplicesTheMetadataOfATemplateItCreates", func(t *testing.T) {
+		RunBatchApplySplicesTheMetadataOfATemplateItCreates(t, ctx, fixture)
+	})
+	t.Run("CloseItemsAnswerToTheCloseGuards", func(t *testing.T) {
+		RunBatchApplyCloseItemsAnswerToTheCloseGuards(t, ctx, fixture)
+	})
+	t.Run("RefusesADottedChildGatedOnItsOwnParent", func(t *testing.T) {
+		RunBatchApplyRefusesADottedChildGatedOnItsOwnParent(t, ctx, fixture)
+	})
+	t.Run("AppliesTheDefaultPriority", func(t *testing.T) {
+		RunBatchApplyAppliesTheDefaultPriority(t, ctx, fixture)
+	})
+	t.Run("CarriesTheGateMembers", func(t *testing.T) {
+		RunBatchApplyCarriesTheGateMembers(t, ctx, fixture)
+	})
+}
