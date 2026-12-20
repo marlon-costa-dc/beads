@@ -63,7 +63,7 @@ Beads will not replicate a tracker's web UI features (dashboards, burndown chart
 
 When adding support for a new tracker or extending an existing one:
 
-1. **Follow the existing pattern** — See `internal/github/`, `internal/jira/`, etc. Each tracker implements the same interface with consistent retry, pagination, and error handling.
+1. **Follow the existing pattern** — See `internal/github/`, `internal/linear/`, etc. Each tracker implements the same interface with consistent retry, pagination, and error handling.
 
 2. **Map to beads concepts** — Translate the tracker's data model into beads' core types (Issue, Dependency, Status). Don't import tracker-specific concepts that don't map cleanly.
 

@@ -914,7 +914,6 @@ bd config
     | Common namespaces:
     |   - export.*          Auto-export settings (stored in config.yaml)
     |   - import.*          JSONL import settings (stored in config.yaml)
-    |   - jira.*            Jira integration settings
     |   - linear.*          Linear integration settings
     |   - github.*          GitHub integration settings
     |   - gitlab.*          GitLab integration settings
@@ -982,8 +981,6 @@ bd config
     |   bd config set export.path "beads.jsonl"              # Custom export filename
     |   bd config set import.path "beads.jsonl"              # Custom import filename
     |   bd config set export.git-add true                    # Also stage the export file
-    |   bd config set jira.url "https://company.atlassian.net"
-    |   bd config set jira.project "PROJ"
     |   bd config set status.custom "awaiting_review,awaiting_testing"
     |   bd config set claim.pools "fable-crew,night-crew"    # Pool aliases claimable by any actor
     |   bd config set doctor.suppress.pending-migrations true
@@ -992,7 +989,7 @@ bd config
     |   bd config set lint.sections.epic "Standards scorecard, Cost"   # Extra sections bd lint requires for epics
     |   bd config get export.auto
     |   bd config list
-    |   bd config unset jira.url
+    |   bd config unset export.auto
 
 bd config apply
   use: "apply"
@@ -1076,7 +1073,7 @@ bd config set-many
     |
     | Examples:
     |   bd config set-many ado.state_map.open=New ado.state_map.closed=Closed
-    |   bd config set-many jira.url=https://example.atlassian.net jira.project=PROJ
+    |   bd config set-many github.org=example github.repo=example
   flag --force-git-tracked type=bool default="false" usage="Allow writing secret keys to git-tracked config files (use with caution)"
 
 bd config show
@@ -3253,6 +3250,7 @@ bd gitlab
     |
     | Configuration can be set via 'bd config' or environment variables:
     |   gitlab.url / GITLAB_URL                         - GitLab instance URL
+    |   gitlab.web_url / GITLAB_WEB_URL                 - Address in GitLab's issue links, when it is not gitlab.url
     |   gitlab.token / GITLAB_TOKEN                     - Personal access token
     |   gitlab.project_id / GITLAB_PROJECT_ID           - Project ID or path
     |   gitlab.group_id / GITLAB_GROUP_ID               - Group ID for group-level sync
@@ -3987,106 +3985,6 @@ bd init-safety
     |
     |   See docs/recovery/init-safety.md#re-clone-gotchas for full detail.
     |
-
-bd jira
-  use: "jira"
-  short: "Jira integration commands"
-  group: "advanced"
-  hidden: false
-  runnable: false
-  long:
-    | Synchronize issues between beads and Jira.
-    |
-    | Configuration:
-    |   bd config set jira.url "https://company.atlassian.net"
-    |   bd config set jira.project "PROJ"
-    |   bd config set jira.projects "PROJ1,PROJ2"   # Multiple projects
-    |   bd config set jira.api_token "YOUR_TOKEN"
-    |   bd config set jira.username "your_email@company.com"  # For Jira Cloud
-    |   bd config set jira.push_prefix "hippo"       # Only push hippo-* issues to Jira
-    |   bd config set jira.push_prefix "proj1,proj2" # Multiple prefixes (comma-separated)
-    |
-    | Environment variables (alternative to config):
-    |   JIRA_API_TOKEN  - Jira API token
-    |   JIRA_USERNAME   - Jira username/email
-    |   JIRA_PROJECTS   - Comma-separated project keys
-    |
-    | Examples:
-    |   bd jira sync --pull         # Import issues from Jira
-    |   bd jira sync --push         # Export issues to Jira
-    |   bd jira sync                # Bidirectional sync (pull then push)
-    |   bd jira sync --dry-run      # Preview sync without changes
-    |   bd jira status              # Show sync status
-
-bd jira pull
-  use: "pull [refs...]"
-  short: "Pull specific items from Jira"
-  hidden: false
-  runnable: true
-  long:
-    | Pull one or more items from Jira.
-    |
-    | Accepts bead IDs or external references as positional arguments.
-    | Equivalent to: bd jira sync --pull --issues <refs>
-  flag --dry-run type=bool default="false" usage="Preview pull without making changes"
-
-bd jira push
-  use: "push [bead-ids...]"
-  short: "Push specific beads to Jira"
-  hidden: false
-  runnable: true
-  long:
-    | Push one or more beads issues to Jira.
-    |
-    | Accepts bead IDs as positional arguments.
-    | Equivalent to: bd jira sync --push --issues <ids>
-  flag --dry-run type=bool default="false" usage="Preview push without making changes"
-
-bd jira status
-  use: "status"
-  short: "Show Jira sync status"
-  hidden: false
-  runnable: true
-  long:
-    | Show the current Jira sync status, including:
-    |   - Last sync timestamp
-    |   - Configuration status
-    |   - Number of issues with Jira links
-    |   - Issues pending push (no external_ref)
-
-bd jira sync
-  use: "sync"
-  short: "Synchronize issues with Jira"
-  hidden: false
-  runnable: true
-  long:
-    | Synchronize issues between beads and Jira.
-    |
-    | Modes:
-    |   --pull         Import issues from Jira into beads
-    |   --push         Export issues from beads to Jira
-    |   (no flags)     Bidirectional sync: pull then push, with conflict resolution
-    |
-    | Conflict Resolution:
-    |   By default, newer timestamp wins. Override with:
-    |   --prefer-local   Always prefer local beads version
-    |   --prefer-jira    Always prefer Jira version
-    |
-    | Examples:
-    |   bd jira sync --pull                # Import from Jira
-    |   bd jira sync --push --create-only  # Push new issues only
-    |   bd jira sync --dry-run             # Preview without changes
-    |   bd jira sync --prefer-local        # Bidirectional, local wins
-  flag --create-only type=bool default="false" usage="Only create new issues, don't update existing"
-  flag --dry-run type=bool default="false" usage="Preview sync without making changes"
-  flag --issues type=string default="" usage="Comma-separated bead IDs to sync selectively (e.g., bd-abc,bd-def). Mutually exclusive with --parent."
-  flag --parent type=string default="" usage="Limit push to this bead and its descendants (push only). Mutually exclusive with --issues."
-  flag --prefer-jira type=bool default="false" usage="Prefer Jira version on conflicts"
-  flag --prefer-local type=bool default="false" usage="Prefer local version on conflicts"
-  flag --project type=stringSlice default="[]" usage="Project key(s) to sync (overrides configured project/projects)"
-  flag --pull type=bool default="false" usage="Pull issues from Jira"
-  flag --push type=bool default="false" usage="Push issues to Jira"
-  flag --state type=string default="all" usage="Issue state to sync: open, closed, all"
 
 bd kv
   use: "kv"
@@ -6315,14 +6213,21 @@ bd recompute-blocked
     | storage mode — embedded, server, and proxied-server (unlike 'bd doctor', which
     | is server-mode only).
     |
+    | A row that depends on a wisp this database has no row for, and has no blocker
+    | it can see, keeps the flag it has: wisps are not synced, so a clone cannot
+    | tell whether that wisp is still open where it lives. The command reports how
+    | many rows it left that way (rows_abstained); they are not corrections and not
+    | errors.
+    |
     | On a workspace connected to a bd serve backend ('bd connect') it is a no-op
     | that exits 0: the server maintains is_blocked on every write, and the column
     | lives in the server's database, so the repair is run there, by the server's
-    | operator. --json then reports {"rows_corrected": 0, "maintained_by": "server"}.
+    | operator. --json then reports
+    | {"rows_corrected": 0, "rows_abstained": 0, "maintained_by": "server"}.
     |
     | Examples:
     |   bd recompute-blocked          # Repair stale is_blocked flags
-    |   bd recompute-blocked --json   # Machine-parseable {"rows_corrected": N}
+    |   bd recompute-blocked --json   # Machine-parseable {"rows_corrected": N, "rows_abstained": M}
 
 bd remember
   use: "remember \"<insight>\""
@@ -7350,6 +7255,9 @@ bd unclaim
     | --if-assignee requires a non-empty assignee and cannot be combined with --force
     | (they encode contradictory intent).
     |
+    | --unset-metadata removes one top-level metadata key in the same guarded
+    | release. A rejected release leaves the issue and its metadata unchanged.
+    |
     | Exit status: 0 when every issue was released; 1 when any release failed
     | (including an --if-assignee mismatch).
     |
@@ -7361,6 +7269,7 @@ bd unclaim
   flag --force type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["force if-assignee"]} usage="Release the claim even if held by a different actor (admin/reaper use)"
   flag --if-assignee type=string default="" annotations={cobra_annotation_mutually_exclusive=["force if-assignee"]} usage="Only release if still assigned to this assignee (atomic compare-and-swap; exits nonzero without changing the issue when the holder differs)"
   flag --reason -r type=string default="" usage="Reason for unclaiming"
+  flag --unset-metadata type=string default="" usage="Remove one metadata key as part of the release"
 
 bd undefer
   use: "undefer [id...]"

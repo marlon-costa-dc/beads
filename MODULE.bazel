@@ -390,16 +390,15 @@ filegroup(
 # from the executor beyond a shell, perl and GNU coreutils.
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
-# Alpine 3.24: busybox-static 1.37.0-r31, from the signed main repository.
-# Source: alpinelinux/aports@c3ef5d10e6ef6528852c51f0564963e2f8c1be19.
+# Alpine 3.24: busybox-static 1.37.0-r32, from the signed main repository.
 busybox_static = use_repo_rule("//tools/bazel:busybox.bzl", "busybox_static")
 
 busybox_static(
     name = "busybox_static",
-    sha256 = "b0d6cfc585d7fdd12df359cc5d38d5e45894e9e9e78c4059eb41577d022ec734",
+    sha256 = "97273277973f6290d6fa1aaf1480d21bef04f5c6ed176517e83ba8ad7129881a",
     urls = [
-        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r31.apk",
-        "https://alpinelinux.mirror.garr.it/v3.24/main/x86_64/busybox-static-1.37.0-r31.apk",
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r32.apk",
+        "https://alpinelinux.mirror.garr.it/v3.24/main/x86_64/busybox-static-1.37.0-r32.apk",
     ],
 )
 

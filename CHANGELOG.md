@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `bd serve` settings surface no longer stores config.yaml-only keys.**
   `PUT /v0/beads/config/{key}` (and the dashboard behind it) wrote any key,
   so a tracker secret such as `github.token`, `linear.api_key`,
-  `jira.api_token`, `gitlab.token`, `ado.pat` or `notion.token` became a row
+  `gitlab.token`, `ado.pat` or `notion.token` became a row
   in the database's config table, which `bd dolt push` replicates to every
   remote. The settings write role now refuses every config.yaml-only key with
   a `400` that names the key and never echoes the value, and the HTTP client
@@ -1608,6 +1608,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A clone no longer clears `is_blocked` on issues that are blocked by a
+  wisp it does not have.** Dependencies replicate and wisps do not, so a clone
+  holds the edge without the wisp. The recompute read the missing wisp as a
+  closed blocker, cleared the flag, and committed that to the versioned
+  `issues` table, where it replicated back and the two databases traded the
+  same rows on every sync. `bd recompute-blocked`, `bd doctor --fix` and the
+  recompute that follows a pull now leave such a row's flag as they find it,
+  whoever set it. So they do for the children of a blocked epic that depends
+  on such a wisp and has no blocker outside its own children otherwise,
+  because the clone cannot tell whether that wisp lies inside the epic. A
+  blocker the clone can see still marks the row, and a closed row is still
+  cleared. A flag a local blocker set therefore stays set after that blocker
+  closes, until a pull brings the other database's value or the dependency on
+  the missing wisp is removed. `bd doctor` reports how many rows it left alone
+  on its Blocked State line, and `bd recompute-blocked` reports the same
+  count: a line of text when it is not zero, and a `rows_abstained` member
+  beside `rows_corrected` in `--json`. A workspace connected to a `bd serve`
+  backend answers `rows_abstained: 0` beside its `maintained_by: "server"`,
+  so the member is present in every answer.
 - **`bd dep list` with many ids no longer costs a search and an issue read
   per id** outside proxied-server mode. The multi-id listing resolved its
   arguments one at a time before it read their edges: against a Dolt server,
@@ -1641,6 +1660,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bd reclaim` sweeps it, and the lease line then printed the verb twice and
   no time. It now reads `Lease: expired 3 hours ago`; a live lease still reads
   `Lease: expires in 3 mins`.
+
+- **A schema migration step left uncommitted by an interrupted pass no longer
+  wedges the store.** Each numbered migration commits as it applies, but a
+  process killed after a step's SQL and cursor row and before that step's
+  commit (a crash, a kill, or an open's timeout expiring mid-step) left the
+  step in the working set. The next open refused it as "pending schema
+  migrations alter pre-existing dirty tables", and only `bd dolt commit`
+  followed by `bd migrate` cleared it; when no later migration touched the
+  step's tables, the next pass instead committed the step's cursor row
+  without its schema change. The next migration pass now recognizes a working
+  set that holds exactly one of bd's own steps (its cursor row is the only
+  one missing from HEAD, it is the next version after HEAD's, its content
+  hash matches the migration file, and every dirty table is one that
+  migration touches), commits that step the way the interrupted pass would
+  have, and carries on. An uncommitted write that landed in one of the
+  step's tables after the kill cannot be told apart from the step's own
+  change, so it is committed with the step. Added versions on a modified
+  cursor that cannot be proved as exactly the next step with its frozen hash
+  and only its own dirty tables are refused before later migrations run.
+  A proved stranded 0073 beside an uncommitted `config` row returns the
+  existing dirty-table error. An absent or mismatched hash, multiple added
+  versions, or a version jump returns a fatal error that reconcile opens
+  cannot suppress or turn into a recommendation to commit unverified state.
+  None lets 0074 commit the cursor without its schema change. The working
+  changes stay intact for the operator to resolve and retry. Enriching
+  hashes without adding versions and creating a new cursor
+  for bootstrap keep their existing paths. A stranded step that is
+  the latest migration, on a store with nothing else to migrate, starts no
+  pass and is still left for a later commit to carry.
 
 - **`bd init` refuses a `BEADS_DIR` that names the project root of an
   initialized workspace** ([#7034](https://github.com/gastownhall/beads/issues/7034),
@@ -1736,6 +1784,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command, instead of `bd migrate --force`, `bd dolt push` and `bd
   bootstrap`. What is refused, and the consent it takes, are unchanged;
   server and embedded mode print, and emit as JSON, what they did before.
+
+- **GitLab push no longer creates the issue again when GitLab's web address is
+  not `gitlab.url`.** GitLab writes its own `external_url` into the `web_url`
+  of every issue, whatever address the API was reached at, and that URL
+  becomes the bead's `external_ref`. For an instance reached at another
+  address (an internal name, an IP, a proxy) the tracker did not recognize its
+  own ref, unless the host happened to contain `gitlab`, and each
+  `bd gitlab sync` that pushed created one more copy of the issue and moved
+  the link to it. The new `gitlab.web_url` (`GITLAB_WEB_URL`) names the address
+  GitLab shows in issue links; refs under it are recognized beside those under
+  `gitlab.url`, a task created as a GitLab work item is linked under it, and it
+  is never contacted. Until it is set, a create whose returned link would not
+  be recognized warns and names the key, because the copies already made are
+  not removed and the next push would add another.
+  A default port spelled in `gitlab.url` (`https://host:443`) no longer keeps
+  refs from matching: hosts are compared without it.
+
+- **bd no longer deletes a `config.json` that sets nothing beads reads**
+  (GH#7034). Loading a workspace's metadata migrates a pre-`metadata.json`
+  `config.json`: it writes `metadata.json` and removes the old file. It did
+  that for any `config.json` it could parse, in whatever directory was taken
+  for the workspace. With `BEADS_DIR` set to a project root that holds a
+  `config.yaml` of its own (the root instead of its `.beads`), `bd prime`,
+  `bd config show`, `bd dolt show`, `bd dolt status`, `bd dolt set` and
+  `bd dolt test` deleted the project's own `config.json` and left a
+  `metadata.json` holding `{"database": ""}` in its place. A `config.json`
+  in which no beads field has a value is now left untouched, and both
+  metadata loaders treat the directory as having no metadata; one that beads
+  wrote is migrated as before. A `config.json` that uses one of beads' own
+  keys, such as `database`, is still taken for beads metadata.
 
 - **A close, a batch close, a dependency removal or an update to a non-active
   status that races another unblocking write keeps its own Dolt commit**
@@ -2655,7 +2733,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rest in one warning instead of linking that project's unrelated issues
   with the same IIDs (#7795, reported by @NahumLitvin).
 - Incremental tracker syncs (`bd github sync`, `bd gitlab sync`, `bd linear
-  sync`, `bd jira sync` and the other trackers) now fetch remote issues
+  sync` and the other trackers) now fetch remote issues
   updated up to five minutes before the stored `last_sync`, so an issue
   written on the tracker just before a sync finished is imported on the next
   sync instead of being missed until someone edits it again (#6806). A
@@ -6465,8 +6543,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#6337](https://github.com/gastownhall/beads/issues/6337)). The sequential
   tracker push previewed "Would update" for every already-linked issue, even
   though a real `--create-only` run skips them, so the preview over-reported
-  updates and under-reported skips. This affected `bd jira sync` and
-  `bd linear sync` with `--push --create-only --dry-run`. The dry-run now
+  updates and under-reported skips with `--push --create-only --dry-run`.
+  The dry-run now
   applies the same `--create-only` gate as the real run. Linear's dry-run also
   no longer counts an issue its batch filter skipped (create-only, a `ShouldPush`
   hook, parent, type, or conflict) as skipped twice. Notion's batch dry-run was already correct.
@@ -6578,6 +6656,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own; an older bd cannot use that proxy and fails with a timeout waiting
   for it, so upgrade every bd that shares the workspace, or run `bd dolt stop`
   before going back to an older one.
+
+### Removed
+
+- **Jira synchronization now belongs to external clients.** Use the Jira REST
+  API or an MCP server. Existing issue links remain available as external references.
 
 ## [1.3.4] - 2026-11-04
 

@@ -1,13 +1,16 @@
 ---
 title: "bd orphans"
-description: "Identify orphaned issues (referenced in commits but still open)"
+description: "Identify orphaned issues (open, unparented, referenced in commits)"
 ---
 
 {/* AUTO-GENERATED: do not edit manually */}
 
 Generated from `bd help --doc orphans`.
 
-Identify orphaned issues - issues that are referenced in commit messages but remain open or in_progress in the database.
+Identify orphaned issues - issues that are referenced in commit messages but remain open or in_progress in the database and have no parent.
+
+Issues carrying a parent-child dependency are governed by their parent and are
+never reported here, even when referenced in commits.
 
 This helps identify work that has been implemented but not formally closed.
 

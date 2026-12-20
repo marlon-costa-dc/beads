@@ -128,16 +128,25 @@ jobs:
           GOARCH: arm64
           GOOS: darwin
         run: |
-          go build -tags "gms_pure_go netgo" \
-            -ldflags "-s -w -X main.Version=${{ steps.version.outputs.version }} -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
-            -o bd-darwin-arm64 ./cmd/bd
-          ./scripts/verify-cgo.sh bd-darwin-arm64
-          if otool -L bd-darwin-arm64 | grep -qi icu; then
-            echo "ERROR: bd-darwin-arm64 has unexpected ICU runtime dependency" >&2
-            otool -L bd-darwin-arm64 >&2
+          set -euo pipefail
+          source_status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$source_status" ]]; then
+            printf '%s\n' "$source_status" >&2
+            echo "::error::Darwin release source is not clean" >&2
             exit 1
           fi
-          codesign -s - -f bd-darwin-arm64
+          mkdir -p "$RUNNER_TEMP/beads-release-darwin"
+          binary="$RUNNER_TEMP/beads-release-darwin/bd-darwin-arm64"
+          go build -tags "gms_pure_go netgo" \
+            -ldflags "-s -w -X main.Version=${{ steps.version.outputs.version }} -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
+            -o "$binary" ./cmd/bd
+          ./scripts/verify-cgo.sh "$binary"
+          if otool -L "$binary" | grep -qi icu; then
+            echo "ERROR: bd-darwin-arm64 has unexpected ICU runtime dependency" >&2
+            otool -L "$binary" >&2
+            exit 1
+          fi
+          codesign -s - -f "$binary"
 
       - name: Build darwin/amd64
         env:
@@ -147,20 +156,58 @@ jobs:
           CC: clang -arch x86_64
           CXX: clang++ -arch x86_64
         run: |
-          go build -tags "gms_pure_go netgo" \
-            -ldflags "-s -w -X main.Version=${{ steps.version.outputs.version }} -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
-            -o bd-darwin-amd64 ./cmd/bd
-          ./scripts/verify-cgo.sh bd-darwin-amd64
-          if otool -L bd-darwin-amd64 | grep -qi icu; then
-            echo "ERROR: bd-darwin-amd64 has unexpected ICU runtime dependency" >&2
-            otool -L bd-darwin-amd64 >&2
+          set -euo pipefail
+          source_status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$source_status" ]]; then
+            printf '%s\n' "$source_status" >&2
+            echo "::error::Darwin release source is not clean" >&2
             exit 1
           fi
-          codesign -s - -f bd-darwin-amd64
+          binary="$RUNNER_TEMP/beads-release-darwin/bd-darwin-amd64"
+          go build -tags "gms_pure_go netgo" \
+            -ldflags "-s -w -X main.Version=${{ steps.version.outputs.version }} -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
+            -o "$binary" ./cmd/bd
+          ./scripts/verify-cgo.sh "$binary"
+          if otool -L "$binary" | grep -qi icu; then
+            echo "ERROR: bd-darwin-amd64 has unexpected ICU runtime dependency" >&2
+            otool -L "$binary" >&2
+            exit 1
+          fi
+          codesign -s - -f "$binary"
+
+      - name: Verify Darwin build provenance
+        run: |
+          set -euo pipefail
+          source_status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$source_status" ]]; then
+            printf '%s\n' "$source_status" >&2
+            echo "::error::Darwin release source changed during the builds" >&2
+            exit 1
+          fi
+          revision="$(git rev-parse HEAD)"
+          for arch in arm64 amd64; do
+            binary="$RUNNER_TEMP/beads-release-darwin/bd-darwin-${arch}"
+            go version -m "$binary" > "${binary}.buildinfo"
+            cat "${binary}.buildinfo"
+            for identity in \
+              $'\tpath\tgithub.com/steveyegge/beads/cmd/bd' \
+              $'\tmod\tgithub.com/steveyegge/beads\t'"$GITHUB_REF_NAME"$'\t'; do
+              if ! grep -Fqx "$identity" "${binary}.buildinfo"; then
+                echo "::error::Darwin/$arch build identity does not match $identity" >&2
+                exit 1
+              fi
+            done
+            for setting in "GOOS=darwin" "GOARCH=$arch" "CGO_ENABLED=1" "vcs=git" "vcs.revision=$revision" "vcs.modified=false"; do
+              if ! grep -Fqx $'\tbuild\t'"$setting" "${binary}.buildinfo"; then
+                echo "::error::Darwin/$arch build metadata is missing $setting" >&2
+                exit 1
+              fi
+            done
+          done
 
       - name: Smoke test embedded dolt (arm64 native)
         run: |
-          bd="$(pwd)/bd-darwin-arm64"
+          bd="$RUNNER_TEMP/beads-release-darwin/bd-darwin-arm64"
           tmpdir=$(mktemp -d)
           projdir="$tmpdir/smoketest"
           mkdir -p "$projdir"
@@ -180,14 +227,18 @@ jobs:
 
       - name: Package archives
         run: |
+          set -euo pipefail
           version="${{ steps.version.outputs.version }}"
+          release_dir="$RUNNER_TEMP/beads-release-darwin"
+          : > "$release_dir/darwin-checksums.txt"
           for arch in arm64 amd64; do
-            staging="beads_${version}_darwin_${arch}"
+            archive="beads_${version}_darwin_${arch}.tar.gz"
+            staging="$release_dir/beads_${version}_darwin_${arch}"
             mkdir -p "$staging"
-            cp "bd-darwin-${arch}" "$staging/bd"
+            cp "$release_dir/bd-darwin-${arch}" "$staging/bd"
             cp LICENSE README.md CHANGELOG.md "$staging/"
-            tar -czf "${staging}.tar.gz" -C "$staging" .
-            shasum -a 256 "${staging}.tar.gz" >> darwin-checksums.txt
+            tar -czf "$release_dir/$archive" -C "$staging" .
+            (cd "$release_dir" && shasum -a 256 "$archive") >> "$release_dir/darwin-checksums.txt"
           done
 
       - name: Upload to the fork release
@@ -197,16 +248,16 @@ jobs:
           set -euo pipefail
           version="${{ steps.version.outputs.version }}"
           for arch in arm64 amd64; do
-            gh release upload "v${version}" "beads_${version}_darwin_${arch}.tar.gz" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "v${version}" "$RUNNER_TEMP/beads-release-darwin/beads_${version}_darwin_${arch}.tar.gz" --clobber --repo "$GITHUB_REPOSITORY"
           done
           gh release download "v${version}" --pattern checksums.txt --dir "$RUNNER_TEMP/checksums" --repo "$GITHUB_REPOSITORY"
-          cat darwin-checksums.txt >> "$RUNNER_TEMP/checksums/checksums.txt"
+          cat "$RUNNER_TEMP/beads-release-darwin/darwin-checksums.txt" >> "$RUNNER_TEMP/checksums/checksums.txt"
           gh release upload "v${version}" "$RUNNER_TEMP/checksums/checksums.txt" --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Attest darwin artifacts
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: beads_*_darwin_*.tar.gz
+          subject-path: ${{ runner.temp }}/beads-release-darwin/beads_*_darwin_*.tar.gz
 
 
   publish:

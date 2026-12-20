@@ -199,12 +199,13 @@ var (
 	tyIssueFilter         = reflect.TypeOf(types.IssueFilter{})
 	tyWorkFilter          = reflect.TypeOf(types.WorkFilter{})
 
-	tyUpdateRequest = reflect.TypeOf(issueops.UpdateRequest{})
-	tyCloseRequest  = reflect.TypeOf(issueops.CloseRequest{})
-	tyReopenRequest = reflect.TypeOf(issueops.ReopenRequest{})
-	tyDeleteRequest = reflect.TypeOf(issueops.DeleteRequest{})
-	tyAddDeps       = reflect.TypeOf(issueops.AddDependenciesRequest{})
-	tyIssuePatch    = reflect.TypeOf(issueops.IssuePatch{})
+	tyUpdateRequest  = reflect.TypeOf(issueops.UpdateRequest{})
+	tyCloseRequest   = reflect.TypeOf(issueops.CloseRequest{})
+	tyReopenRequest  = reflect.TypeOf(issueops.ReopenRequest{})
+	tyDeleteRequest  = reflect.TypeOf(issueops.DeleteRequest{})
+	tyReleaseRequest = reflect.TypeOf(issueops.ReleaseRequest{})
+	tyAddDeps        = reflect.TypeOf(issueops.AddDependenciesRequest{})
+	tyIssuePatch     = reflect.TypeOf(issueops.IssuePatch{})
 
 	tyCreateRequest   = reflect.TypeOf(issueops.CreateRequest{})
 	tyCreateBatch     = reflect.TypeOf(issueops.CreateBatchRequest{})
@@ -551,6 +552,14 @@ func writeSideRows() []Row {
 	// gate, which reflects these rows against the apigen bodies.
 	const pinned = pinnedByS3Conformance
 	return []Row{
+		{
+			ID: "W-ReleaseRequest.MetadataKeyToDelete", Kind: KindRefuse,
+			Type: tyReleaseRequest, Field: "MetadataKeyToDelete",
+			What:     "removing one metadata key as part of a release refuses",
+			Why:      "releaseIssue publishes actor, expected_assignee and force only, with the issue id in the path. Silently ignoring MetadataKeyToDelete would release the claim while leaving the metadata key behind, so the HTTP client refuses before the wire call.",
+			SpecRow:  "D8 refuse-not-drop",
+			PinnedBy: "TestReleaseRefusesMetadataDeletionBeforeTheDial",
+		},
 		{
 			ID: "W-UpdateRequest.Claim", Kind: KindRetired,
 			Type: tyUpdateRequest, Field: "Claim",

@@ -20,7 +20,7 @@ Adds an opt-in process-level row-count safety net to `bd`'s storage and CLI:
   `bd doctor-conventions`, `bd doctor-pollution` (env-only per designer §4).
 - Explicit opt-out (`MaxRows=0`, `MaxRowsSource=""`) wired at every
   `IssueFilter` constructor in `bd cleanup`, `bd gc`, `bd export`,
-  `bd export --auto`, `bd migrate-issues`, `bd jira`.
+  `bd export --auto`, `bd migrate-issues`.
 - Storage: `internal/types.IssueFilter.MaxRows`/`MaxRowsSource`,
   `*issueops.ErrTooManyRows{Found, Cap, Source}`, exported helpers
   `EffectiveSearchLimit` and `EnforceMaxRowsCap`. Cap evaluated after the
@@ -76,7 +76,7 @@ every code path.
 | `--max-rows int` flag on `bd list`, `bd ready`, `bd dep tree`, `bd find-duplicates`, `bd graph` | ✓ | `grep addMaxRowsFlag cmd/bd/` shows the five expected call sites. |
 | Help text matches designer §2.2 verbatim | ✓ | `bd list --help` shows the prescribed text including "Hard upper bound … exit code 2 … 0 disables (the default). Overrides BEADS_MAX_ROWS for this invocation." |
 | `BEADS_MAX_ROWS` env on the 5 above plus `bd lint`, `bd doctor-conventions`, `bd doctor-pollution` | ✓ | `resolveMaxRowsEnvOnly` wired in `cmd/bd/lint.go`, `doctor_conventions.go`, `doctor_pollution.go`. |
-| Opt-out sites set explicit `MaxRows=0`, `MaxRowsSource=""` | ✓ | `grep -l 'MaxRows: *0' cmd/bd/{cleanup,gc,export,export_auto,migrate_issues,jira}.go` → all six present. |
+| Opt-out sites set explicit `MaxRows=0`, `MaxRowsSource=""` | ✓ | `grep -l 'MaxRows: *0' cmd/bd/{cleanup,gc,export,export_auto,migrate_issues}.go` → all five present. |
 | Error format: exit 2; two-line stderr; stdout empty; no ANSI | ✓ | Reviewer behavioral verification (designer §5 scenarios) on a fresh 10-issue DB matches the spec exactly; `handleMaxRowsError` formats from the typed `Found`/`Cap`/`Source` fields, not `err.Error()` passthrough. |
 | `--max-rows -1` → exit 1, "must be non-negative" | ✓ | Reviewer-verified. |
 | `WorkFilter.MaxRows` + `MaxRowsSource` added; `GetReadyWorkInTx` uses `EffectiveSearchLimit`/`EnforceMaxRowsCap` | ✓ | `internal/types/types.go` + `internal/storage/issueops/ready_work.go`. |

@@ -94,13 +94,13 @@ func TestCheckPinsAndRejectsChangedEndpoint(t *testing.T) {
 func TestCheckPrivateSourceRepinsAndLocalDoltPinsSentinel(t *testing.T) {
 	isolatePins(t)
 	key := filepath.Join(t.TempDir(), ".beads")
-	if err := Check(key, "jira", "https://old.example", true); err != nil {
+	if err := Check(key, "github", "https://old.example", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Check(key, "jira", "https://new.example", true); err != nil {
+	if err := Check(key, "github", "https://new.example", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Check(key, "jira", "https://old.example", false); err == nil {
+	if err := Check(key, "github", "https://old.example", false); err == nil {
 		t.Fatal("old pin was not replaced by private source")
 	}
 	sock := filepath.Join(t.TempDir(), "dolt.sock")
@@ -118,7 +118,7 @@ func TestCheckPrivateSourceRepinsAndLocalDoltPinsSentinel(t *testing.T) {
 	}
 	// Loopback endpoints record the sentinel so a later shared remote host is
 	// a pin change; a unix socket is ownership-checked but never pinned.
-	want := map[string]string{"jira": "https://new.example:443", "dolt-server": localDoltOrigin}
+	want := map[string]string{"github": "https://new.example:443", "dolt-server": localDoltOrigin}
 	if len(stored.Workspaces[key]) != len(want) {
 		t.Fatalf("unexpected pins: %#v", stored.Workspaces[key])
 	}

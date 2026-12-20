@@ -50,9 +50,9 @@ For Viper-managed (YAML) keys, highest to lowest:
 3. **`config.yaml`** files (in the order listed above)
 4. **Built-in defaults**
 
-Project-level keys written via `bd config set` (Jira, Linear, GitHub, status maps, etc.) live in the Dolt database. They are read at command time and have no env var override.
+Project-level keys written via `bd config set` (Linear, GitHub, status maps, etc.) live in the Dolt database. They are read at command time and have no env var override.
 
-bd pins the AI, tracker (GitHub, GitLab, Azure DevOps, Jira, Linear) and remote Dolt server endpoint each workspace sends credentials to, in `~/.config/beads/trusted-endpoints.json` (`$XDG_CONFIG_HOME/beads/` when set, `%APPDATA%\beads\` on Windows). That location is resolved from your shell environment only — a committed `.beads/.env` that sets `XDG_CONFIG_HOME`, `APPDATA` or `HOME` cannot relocate the pin store. The vendor default endpoint and bd's local Dolt server pin on first use; a custom endpoint from shared configuration is refused until a private source confirms it, and the confirmation pins it. The comparison covers scheme, host, port and path. If an endpoint from shared configuration (`.beads/config.yaml`, `.beads/config.local.yaml`, `.beads/.env`, `.beads/metadata.json` or the synced database) later differs from the pin, bd refuses to send the credential. The Dolt server pin is enforced wherever `BEADS_DOLT_PASSWORD` would be sent, including the `bd dolt status` and `bd dolt clean-databases` diagnostics and the `bd doctor` checks and repairs. To confirm an intended change, set the endpoint's environment variable in your shell (not in `.beads/.env`) or the key in `~/.config/bd/config.yaml`; to reset, delete the workspace's entry from the pin file. Dolt remote credentials (`DOLT_REMOTE_USER`/`DOLT_REMOTE_PASSWORD` for `sync.remote` and federation peers) are not covered by these pins.
+bd pins the AI, tracker (GitHub, GitLab, Azure DevOps, Linear) and remote Dolt server endpoint each workspace sends credentials to, in `~/.config/beads/trusted-endpoints.json` (`$XDG_CONFIG_HOME/beads/` when set, `%APPDATA%\beads\` on Windows). That location is resolved from your shell environment only — a committed `.beads/.env` that sets `XDG_CONFIG_HOME`, `APPDATA` or `HOME` cannot relocate the pin store. The vendor default endpoint and bd's local Dolt server pin on first use; a custom endpoint from shared configuration is refused until a private source confirms it, and the confirmation pins it. The comparison covers scheme, host, port and path. If an endpoint from shared configuration (`.beads/config.yaml`, `.beads/config.local.yaml`, `.beads/.env`, `.beads/metadata.json` or the synced database) later differs from the pin, bd refuses to send the credential. The Dolt server pin is enforced wherever `BEADS_DOLT_PASSWORD` would be sent, including the `bd dolt status` and `bd dolt clean-databases` diagnostics and the `bd doctor` checks and repairs. To confirm an intended change, set the endpoint's environment variable in your shell (not in `.beads/.env`) or the key in `~/.config/bd/config.yaml`; to reset, delete the workspace's entry from the pin file. Dolt remote credentials (`DOLT_REMOTE_USER`/`DOLT_REMOTE_PASSWORD` for `sync.remote` and federation peers) are not covered by these pins.
 
 When a config.yaml value or environment variable shadows a database key, `bd config list` prints an override warning, and `bd config show` reports the source of every effective key.
 
@@ -60,16 +60,16 @@ When a config.yaml value or environment variable shadows a database key, `bd con
 
 ```bash
 # Set a value (auto-routes to config.yaml or the database)
-bd config set jira.url "https://company.atlassian.net"
+bd config set linear.team_id "team-uuid-here"
 bd config set validation.on-create warn   # YAML-only key
 
 # Set many values in one go (single auto-commit; validates before writing)
-bd config set-many jira.url=https://example.atlassian.net jira.project=PROJ
+bd config set-many github.org=example github.repo=example
 
 # Get a value
-bd config get jira.url
-bd config get --json jira.url
-# → {"key":"jira.url","value":"https://company.atlassian.net"}
+bd config get linear.team_id
+bd config get --json linear.team_id
+# → {"key":"linear.team_id","value":"team-uuid-here"}
 
 # List all database-stored config (with override warnings)
 bd config list
@@ -83,7 +83,7 @@ bd config show --json
 bd config validate
 
 # Remove a value
-bd config unset jira.url
+bd config unset linear.team_id
 ```
 
 `bd config set` automatically routes the write to the right location: keys in the YAML namespace (see below) are written to the project `config.yaml`; everything else is written to the Dolt database. `beads.role` is stored in git config.
@@ -104,7 +104,7 @@ The full namespaces routed to YAML are:
 
 Plus these individual keys:
 
-`json`, `db`, `actor`, `identity`, `no-push`, `no-git-ops`, `hooks.manage`, `gitignore.manage`, `agent.profile`, `create.require-description`, `import.auto`, `import.path`, `prime.max-memories`, `prime.max-memory-chars`, `prime.disabled`, `memories.budget-chars`, and the secret keys `github.token`, `gitlab.token`, `jira.api_token`, `ado.pat`, `linear.api_key`, `linear.oauth_client_id`, `linear.oauth_client_secret`, `notion.token`.
+`json`, `db`, `actor`, `identity`, `no-push`, `no-git-ops`, `hooks.manage`, `gitignore.manage`, `agent.profile`, `create.require-description`, `import.auto`, `import.path`, `prime.max-memories`, `prime.max-memory-chars`, `prime.disabled`, `memories.budget-chars`, and the secret keys `github.token`, `gitlab.token`, `ado.pat`, `linear.api_key`, `linear.oauth_client_id`, `linear.oauth_client_secret`, `notion.token`.
 
 `no-db` is obsolete: the JSONL-only mode it selected is gone, and issues always live in the Dolt database. `bd config set no-db` is refused; an old `no-db: true` in any `config.yaml` or `config.local.yaml` (or `BD_NO_DB=true`) is ignored with a warning on stderr. `bd config unset no-db` removes it from the workspace's own `config.yaml`; delete an entry in a user-level `config.yaml` or in `config.local.yaml` (see [Configuration Locations](#configuration-locations)) by hand.
 
@@ -405,7 +405,6 @@ These are written to the Dolt database by `bd config set` and have no env var ov
 
 | Namespace | Purpose |
 |---|---|
-| `jira.*` | Jira integration (URL, project(s), status_map, type_map, custom_fields) |
 | `linear.*` | Linear integration (team_id(s), priority_map, state_map, label_type_map, relation_map) |
 | `github.*` | GitHub integration (org, repo, label_map) |
 | `gitlab.*` | GitLab integration |
@@ -556,32 +555,7 @@ federation:
 
 ## Integration Configuration
 
-Tracker settings are project-level config under the tracker's namespace; secrets (`jira.api_token`, `linear.api_key`, `github.token`, `gitlab.token`, `ado.pat`, `notion.token`) are YAML-routed and better supplied as environment variables. Every tracker records `<tracker>.last_sync` automatically after a sync, enabling incremental syncs.
-
-### Jira
-
-```bash
-bd config set jira.url "https://company.atlassian.net"
-bd config set jira.project "PROJ"
-bd config set jira.projects "PROJ1,PROJ2"   # Multiple projects (comma-separated)
-export JIRA_API_TOKEN="YOUR_TOKEN"          # or: bd config set jira.api_token ...
-
-# Map bd statuses to Jira statuses
-bd config set jira.status_map.open "To Do"
-bd config set jira.status_map.in_progress "In Progress"
-bd config set jira.status_map.closed "Done"
-
-# Map bd issue types to Jira issue types
-bd config set jira.type_map.bug "Bug"
-bd config set jira.type_map.feature "Story"
-bd config set jira.type_map.task "Task"
-
-# Set Jira custom fields on pushed issues
-bd config set jira.custom_fields.customfield_10042 '{"value":"AI Platform"}'
-bd config set jira.custom_fields.Story.customfield_10042 '{"value":"AI Platform"}'
-```
-
-`jira.custom_fields.<field>` applies to every issue pushed to Jira. `jira.custom_fields.<JiraType>.<field>` applies only when the mapped Jira issue type matches `<JiraType>`; per-type fields override global fields with the same field key. Values beginning with `{` or `[` are sent as JSON (useful for select-like fields); other values are sent as strings. `jira.url`, `jira.project`/`jira.projects`, and `jira.api_token` fall back to the `JIRA_URL`, `JIRA_PROJECT`/`JIRA_PROJECTS`, and `JIRA_API_TOKEN` environment variables. See [bd jira](/cli-reference/jira).
+Tracker settings are project-level config under the tracker's namespace; secrets (`linear.api_key`, `github.token`, `gitlab.token`, `ado.pat`, `notion.token`) are YAML-routed and better supplied as environment variables. Every tracker records `<tracker>.last_sync` automatically after a sync, enabling incremental syncs.
 
 ### Linear
 
@@ -651,7 +625,7 @@ Selected commonly-used variables:
 | `BEADS_DOLT_SERVER_DATABASE` | Dolt database name, overriding `metadata.json`. In an embedded workspace without `metadata.json` it must name a database the workspace already holds (see [Missing `metadata.json`](#missing-metadatajson)) |
 | `BEADS_DOLT_BIN` | Pin the exact external `dolt` CLI binary managed proxied-server mode spawns, overriding PATH lookup (highest precedence; an explicit path that fails validation is an error, not a silent fallback to PATH). On Windows the executable extension may be omitted — `C:\tools\dolt` finds `C:\tools\dolt.exe` via PATHEXT, though a file at the exact spelled path wins if both exist. The binary must be dolt 2.6.0 or newer; an older one is refused |
 
-Integration secrets follow tracker-specific conventions: `LINEAR_API_KEY`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `JIRA_API_TOKEN`, `AZURE_DEVOPS_PAT`, `ANTHROPIC_API_KEY`. These are preferred over storing the value in `config.yaml` for git-tracked projects.
+Integration secrets follow tracker-specific conventions: `LINEAR_API_KEY`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `AZURE_DEVOPS_PAT`, `ANTHROPIC_API_KEY`. These are preferred over storing the value in `config.yaml` for git-tracked projects.
 
 `bd config show` will display the source of every effective key, making overrides explicit.
 
@@ -772,11 +746,11 @@ bd --json --actor "ci-bot" create "Fix things"  # Multiple flags
 Configuration is designed for scripting; every `bd config` subcommand takes `--json`:
 
 ```bash
-# Get one value ({"key":"jira.url","value":"..."})
-JIRA_URL=$(bd config get --json jira.url | jq -r '.value')
+# Get one value ({"key":"linear.team_id","value":"..."})
+LINEAR_TEAM_ID=$(bd config get --json linear.team_id | jq -r '.value')
 
 # Get all database config as a flat object
-bd config list --json | jq -r '.["jira.project"]'
+bd config list --json | jq -r '.["github.org"]'
 ```
 
 ## Viewing Active Configuration

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/steveyegge/beads/internal/storage"
@@ -116,12 +117,13 @@ func TestValidateCreateIssuesMixedBucketDependenciesRejectsCrossBucketEdges(t *t
 	}
 }
 
-func TestPersistDependenciesHonorsImportedCreatedBy(t *testing.T) {
+func TestPersistDependenciesPreservesImportedCreatedByAndTimestamp(t *testing.T) {
 	ctx := context.Background()
 	db, mock, tx := beginMockTx(t)
 	defer db.Close()
 
 	target := &types.Issue{ID: "target", IssueType: types.TypeTask}
+	createdAt := time.Date(2026, time.December, 6, 7, 7, 10, 5_823_873, time.FixedZone("UTC-3", -3*60*60))
 	source := &types.Issue{
 		ID:        "source",
 		IssueType: types.TypeTask,
@@ -129,6 +131,7 @@ func TestPersistDependenciesHonorsImportedCreatedBy(t *testing.T) {
 			DependsOnID: "target",
 			Type:        types.DepRelated,
 			CreatedBy:   "someone.else",
+			CreatedAt:   createdAt,
 		}},
 	}
 
@@ -139,7 +142,7 @@ func TestPersistDependenciesHonorsImportedCreatedBy(t *testing.T) {
 		WithArgs("target").
 		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
 	mock.ExpectExec("INSERT INTO dependencies").
-		WithArgs(depid.New("source", "target"), "source", "target", types.DepRelated, "someone.else", sqlmock.AnyArg(), "{}", "").
+		WithArgs(depid.New("source", "target"), "source", "target", types.DepRelated, "someone.else", createdAt.UTC(), "{}", "").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	result, err := PersistDependenciesWithOptionsResult(ctx, tx, []*types.Issue{target, source}, "current.user", storage.BatchCreateOptions{})
