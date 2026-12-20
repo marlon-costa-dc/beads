@@ -1,7 +1,6 @@
 # BEGIN AI-HUB CRG GLOBAL POLICY
 .venv/**
 .venv.*/**
-.flext/executor/**
 .kilo/native/**
 build/**
 dist/**
@@ -10,6 +9,7 @@ target/**
 .worktrees/**
 worktrees/**
 .agents/worktrees/**
+.hermes/worktrees/**
 .code-review-graph/wiki/**
 .test-tmp/**
 .reports/**
