@@ -33,8 +33,14 @@ if [ "$pushing_version_tag" -eq 1 ]; then
                 refs/tags/v[0-9]*)
                     tag_version="${local_ref#refs/tags/v}"
                     echo "Release tag v$tag_version push detected — verifying version consistency..."
+                    expected_version="$tag_version"
+                    # Fork builds stamp the full tag via GoReleaser; tracked
+                    # version surfaces continue to describe the upstream base.
+                    if [[ "$tag_version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dc\.[1-9][0-9]*$ ]]; then
+                        expected_version="${BASH_REMATCH[1]}"
+                    fi
                     checker_status=0
-                    (cd "$repo_root" && ./scripts/check-versions.sh --expect "$tag_version") || checker_status=$?
+                    (cd "$repo_root" && ./scripts/check-versions.sh --expect "$expected_version") || checker_status=$?
                     if [ "$checker_status" -ne 0 ]; then
                         echo ""
                         if [ "$checker_status" -eq 1 ]; then
@@ -156,12 +162,7 @@ if command -v bd >/dev/null 2>&1; then
     fi
   fi
   if { [ "$_bd_timeout_backend" = coreutils ] && [ "$_bd_exit" -eq 124 ]; } || { [ "$_bd_timeout_backend" = perl ] && [ "$_bd_exit" -eq 142 ]; }; then
-    echo >&2 "beads: hook 'pre-push' timed out after ${_bd_timeout}s — continuing without beads"
-    _bd_exit=0
-  fi
-  if [ "$_bd_exit" -eq 3 ]; then
-    echo >&2 "beads: database not initialized — skipping hook 'pre-push'"
-    _bd_exit=0
+    echo >&2 "beads: hook 'pre-push' timed out after ${_bd_timeout}s"
   fi
   if [ "$_bd_exit" -ne 0 ]; then exit "$_bd_exit"; fi
 fi
