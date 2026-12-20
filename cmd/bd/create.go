@@ -273,6 +273,7 @@ var createCmd = &cobra.Command{
 			}
 			metadata = parsed
 		}
+		metadata = withProjectAttribution(metadata)
 
 		validateTemplate, _ := cmd.Flags().GetBool("validate")
 		validationMode := config.GetString("validation.on-create")
