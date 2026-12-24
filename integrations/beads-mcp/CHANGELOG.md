@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which fetches a supported one).
 
 ### Added
+- `discover_tools`, `get_tool_info`, `ready`, `list`, `show`, `comments`,
+  `stats` and `blocked` declare the MCP `readOnlyHint` annotation, so a client
+  can run them without asking for approval, as Claude does in plan mode. Tools
+  with an action that writes, `context` and `admin` included, do not declare it.
 - New `comment`, `comments`, and `note` MCP tools, wrapping the existing
   `bd comment` / `bd comments` / `bd note` CLI commands. Previously the MCP
   server exposed no way to add or read comments, so MCP-only agents could only
