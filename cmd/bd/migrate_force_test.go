@@ -55,7 +55,14 @@ func TestIsForcedMigrate(t *testing.T) {
 		t.Error("force set on migrate schema: want true")
 	}
 	if got := forcedMigratePreviewFlag(migrateSchemaCmd); got != "" {
-		t.Errorf("migrate schema has no preview flags: want \"\", got %q", got)
+		t.Errorf("no schema preview selected: want \"\", got %q", got)
+	}
+	t.Cleanup(func() { _ = migrateSchemaCmd.Flags().Set("dry-run", "false") })
+	if err := migrateSchemaCmd.Flags().Set("dry-run", "true"); err != nil {
+		t.Fatalf("set migrate schema --dry-run: %v", err)
+	}
+	if got := forcedMigratePreviewFlag(migrateSchemaCmd); got != "dry-run" {
+		t.Errorf("schema dry-run selected: want dry-run, got %q", got)
 	}
 }
 

@@ -3882,6 +3882,10 @@ func (s *DoltStore) initSchema(ctx context.Context, bootstrapHeal *schema.FreshB
 	return applied, err
 }
 
+func (s *DoltStore) CheckCurrentSchema(ctx context.Context) error {
+	return schema.CheckCurrentForDeployment(ctx, s.db)
+}
+
 // ApplySchemaMigrations runs idempotent schema migrations under the
 // per-database advisory lock, with retry for transient lock contention.
 // Implements storage.SchemaMigrator.
