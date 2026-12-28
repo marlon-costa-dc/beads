@@ -1310,6 +1310,30 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	return applied, nil
 }
 
+// CheckCurrentForDeployment qualifies a store without applying any migration.
+func CheckCurrentForDeployment(ctx context.Context, db DBConn) error {
+	current, err := CurrentVersion(ctx, db)
+	if err != nil {
+		return err
+	}
+	ignored, err := CurrentIgnoredVersion(ctx, db)
+	if err != nil {
+		return err
+	}
+	if current != LatestVersion() || ignored != LatestIgnoredVersion() {
+		return fmt.Errorf("schema is not current: main v%d (expected v%d), ignored v%d (expected v%d)",
+			current, LatestVersion(), ignored, LatestIgnoredVersion())
+	}
+	needed, err := migrationWorkNeeded(ctx, db)
+	if err != nil {
+		return err
+	}
+	if needed {
+		return errors.New("schema requires reconciliation before deployment")
+	}
+	return nil
+}
+
 // migrationWorkNeeded deliberately does NOT consult the aux-rekey drift record
 // (auxRowRekeyDriftedKey): the #4380 retry is opportunistic, not eager. A
 // database that is otherwise fully current re-enters the rekey path only on the

@@ -644,6 +644,12 @@ func joinTransactionCleanupError(operationErr, cleanupErr error, committed bool)
 	return errors.Join(operationErr, cleanupErr)
 }
 
+func (s *EmbeddedDoltStore) CheckCurrentSchema(ctx context.Context) error {
+	return s.withConn(ctx, false, func(tx *sql.Tx) error {
+		return schema.CheckCurrentForDeployment(ctx, tx)
+	})
+}
+
 func (s *EmbeddedDoltStore) ApplySchemaMigrations(ctx context.Context) (int, error) {
 	if s.closed.Load() {
 		return 0, errClosed
