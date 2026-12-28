@@ -874,6 +874,10 @@ type SchemaMigrator interface {
 	ApplySchemaMigrations(ctx context.Context) (applied int, err error)
 }
 
+type SchemaMigrationPreflight interface {
+	CheckCurrentSchema(ctx context.Context) error
+}
+
 // Compactor squashes old Dolt commits while preserving recent ones.
 // Callers should type-assert to this interface for selective history compaction.
 // headHash is main's HEAD in the log the plan was read from; the replay is

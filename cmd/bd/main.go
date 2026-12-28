@@ -1483,6 +1483,12 @@ var rootCmd = &cobra.Command{
 		_ = cmd.Help() // Help() always returns nil for cobra commands
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) (retErr error) {
+		schemaPreview := isSchemaMigrateVerb(cmd) && isPreviewCommand(cmd)
+		if schemaPreview {
+			if err := cmd.Root().PersistentFlags().Set("readonly", "true"); err != nil {
+				return err
+			}
+		}
 		if err := clearWorktreeGitRoutingEnv(cmd); err != nil {
 			return err
 		}
@@ -2032,6 +2038,11 @@ var rootCmd = &cobra.Command{
 		beadsDir := fallbackBeadsDir
 		if beadsDir == "" {
 			beadsDir = resolveCommandBeadsDir(dbPath)
+		}
+		if schemaPreview {
+			if _, err := os.Stat(configfile.ConfigPath(beadsDir)); err != nil {
+				return HandleErrorRespectJSON("schema preflight requires existing workspace metadata: %v", err)
+			}
 		}
 		prepareSelectedCommandContext(beadsDir, true)
 		refreshBoundCommandConfig(cmd)
@@ -3145,13 +3156,22 @@ func refuseUnverifiablePreviewOpen(previewErr error) error {
 // open lets a pending schema migration auto-apply (be-0gfcs) — see the call
 // site in the root command's PersistentPreRunE.
 func validateWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beadsDir string) error {
+	return checkWorkspaceIdentity(ctx, s, beadsDir, false)
+}
+
+func checkWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beadsDir string, strict bool) error {
 	if s == nil {
+		if strict {
+			return errors.New("no store available for identity verification")
+		}
 		return nil // No store connection, nothing to validate
 	}
 
-	// Load project_id from metadata.json
-	cfg, err := configfile.Load(beadsDir)
+	cfg, err := configfile.LoadForDiscovery(beadsDir)
 	if err != nil || cfg == nil {
+		if strict {
+			return fmt.Errorf("cannot verify workspace identity from %s", configfile.ConfigPath(beadsDir))
+		}
 		return nil // No config, skip validation (fresh init)
 	}
 	configProjectID := cfg.ProjectID
@@ -3173,17 +3193,29 @@ func validateWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beads
 		// already passed.
 		target, err := httpclient.LoadTarget(beadsDir)
 		if err != nil {
+			if strict {
+				return fmt.Errorf("cannot verify remote workspace identity: %w", err)
+			}
 			return nil
 		}
 		configProjectID = target.ExpectProjectID
 	}
 	if configProjectID == "" {
+		if strict {
+			return errors.New("workspace has no configured project identity")
+		}
 		return nil // No project_id in config (pre-identity era)
 	}
 
 	// Get project_id from database
 	dbProjectID, err := s.GetMetadata(ctx, "_project_id")
 	if err != nil || dbProjectID == "" {
+		if strict {
+			if err != nil {
+				return fmt.Errorf("cannot read database project identity: %w", err)
+			}
+			return errors.New("database has no recorded project identity")
+		}
 		return nil // No project_id in DB (new or pre-identity database)
 	}
 
@@ -3199,7 +3231,9 @@ func validateWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beads
 		fmt.Fprintf(os.Stderr, "  • metadata.json was copied from another project\n\n")
 		fmt.Fprintf(os.Stderr, "Recovery: run 'bd doctor --fix' or 'bd bootstrap' to reconcile workspace metadata with the authoritative database when shared-server metadata drifted.\n")
 		fmt.Fprintf(os.Stderr, "To diagnose: bd context --json\n")
-		fmt.Fprintf(os.Stderr, "To override: set BEADS_SKIP_IDENTITY_CHECK=1\n")
+		if !strict {
+			fmt.Fprintf(os.Stderr, "To override: set BEADS_SKIP_IDENTITY_CHECK=1\n")
+		}
 		return SilentExit()
 	}
 	return nil

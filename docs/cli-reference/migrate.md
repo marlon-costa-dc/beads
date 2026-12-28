@@ -238,6 +238,9 @@ first, and if it prints one of those stops, follow it instead of forcing.
 On a team-server workspace the team server owns the schema, so even --force
 only verifies it.
 
+Use --dry-run to require a current schema without writes or server startup.
+It does not grant migration consent or override a native refusal.
+
 Outside proxied-server mode, on an up-to-date database this is a no-op, so
 it is safe to run in CI, release gates, and recovery scenarios. In
 proxied-server mode the bare command is refused, so it is not a CI check.
@@ -253,7 +256,8 @@ bd migrate schema [flags]
 **Flags:**
 
 ```
-      --force   Bypass the remote-migrate gate as the single designated migrator, as BD_ALLOW_REMOTE_MIGRATE=1 does; in proxied-server mode, also the opt-in past this command's refusal, which BD_ALLOW_REMOTE_MIGRATE=1 does not give
+      --dry-run   Require a current schema without writes or server startup
+      --force     Bypass the remote-migrate gate as the single designated migrator, as BD_ALLOW_REMOTE_MIGRATE=1 does; in proxied-server mode, also the opt-in past this command's refusal, which BD_ALLOW_REMOTE_MIGRATE=1 does not give
 ```
 
 ## bd migrate sync

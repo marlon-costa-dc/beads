@@ -582,6 +582,28 @@ func handleInspect() error {
 	return nil
 }
 
+func preflightSchemaMigration() error {
+	store := getStore()
+	checker, ok := storage.UnwrapStore(store).(storage.SchemaMigrationPreflight)
+	if !ok {
+		return HandleErrorRespectJSON("the selected store cannot check schema readiness")
+	}
+	if err := checkWorkspaceIdentity(rootCtx, store, beads.FindBeadsDir(), true); err != nil {
+		return err
+	}
+	if err := checker.CheckCurrentSchema(rootCtx); err != nil {
+		return HandleErrorRespectJSON("schema preflight refused: %v", err)
+	}
+	if jsonOutput {
+		return outputJSON(map[string]interface{}{
+			"status":         "current",
+			"latest_version": schema.LatestVersion(),
+		})
+	}
+	fmt.Printf("Schema preflight passed at v%d; no migrations run\n", schema.LatestVersion())
+	return nil
+}
+
 func handleSchemaMigrate() error {
 	beadsDir := beads.FindBeadsDir()
 	if beadsDir == "" {
@@ -904,6 +926,9 @@ first, and if it prints one of those stops, follow it instead of forcing.
 On a team-server workspace the team server owns the schema, so even --force
 only verifies it.
 
+Use --dry-run to require a current schema without writes or server startup.
+It does not grant migration consent or override a native refusal.
+
 Outside proxied-server mode, on an up-to-date database this is a no-op, so
 it is safe to run in CI, release gates, and recovery scenarios. In
 proxied-server mode the bare command is refused, so it is not a CI check.
@@ -925,6 +950,9 @@ Example:
 			// built (gastownhall/beads#6656). So report, rather than refuse a
 			// verb that just did its job.
 			return reportProxiedSchemaMigrate()
+		}
+		if isPreviewCommand(cmd) {
+			return preflightSchemaMigration()
 		}
 		CheckReadonly("migrate schema")
 
@@ -962,6 +990,7 @@ func init() {
 	// opt-in past this command's refusal (gastownhall/beads#6656), which the
 	// environment variable deliberately is not, so its usage says so.
 	migrateSchemaCmd.Flags().Bool("force", false, "Bypass the remote-migrate gate as the single designated migrator, as BD_ALLOW_REMOTE_MIGRATE=1 does; in proxied-server mode, also the opt-in past this command's refusal, which BD_ALLOW_REMOTE_MIGRATE=1 does not give")
+	migrateSchemaCmd.Flags().Bool("dry-run", false, "Require a current schema without writes or server startup")
 	migrateCmd.AddCommand(migrateSchemaCmd)
 
 	migrateToProxiedServerCmd.Flags().Bool("dry-run", false, "Show what would be done without making changes")
